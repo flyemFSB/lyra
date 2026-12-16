@@ -18,8 +18,6 @@ pub(crate) enum Nav {
     Lyrics,
     /// 设置
     Settings,
-    /// 登录
-    Login,
 }
 
 /// UI 异步消息枚举

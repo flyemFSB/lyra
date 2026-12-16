@@ -126,6 +126,63 @@ async fn full_flow_login_playlists_tracks_song_url() {
 }
 
 #[tokio::test]
+async fn search_lists_songs_playlists_artists_and_albums() {
+    let mock = Arc::new(MockTransport::new());
+    mock.on_json(
+        "/v2/search/song",
+        &serde_json::json!({"status": 1, "data": {"total": 61, "lists": [{
+            "FileHash": "ABC123DEF", "SongName": "夜曲", "SingerName": "周杰伦",
+            "AlbumID": "1234", "AlbumName": "十一月的萧邦", "Duration": 226,
+            "EMixSongID": "98765", "FileID": 7
+        }]}}),
+    );
+    mock.on_json(
+        "/v1/search/special",
+        &serde_json::json!({"status": 1, "data": {"total": 61, "lists": [{
+            "specialid": 3435104, "specialname": "夜曲<em>合集</em>", "song_count": 146,
+            "gid": "gcid-x", "img": "http://c1.kgimg.com/custom/150/x.jpg"
+        }]}}),
+    );
+    mock.on_json(
+        "/v1/search/author",
+        &serde_json::json!({"status": 1, "data": {"total": 61, "lists": [{
+            "AuthorId": 3520, "AuthorName": "<em>周杰伦</em>", "AudioCount": 1856,
+            "AlbumCount": 49, "FansNum": 25860367,
+            "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/x.jpg"
+        }]}}),
+    );
+    mock.on_json(
+        "/v1/search/album",
+        &serde_json::json!({"status": 1, "data": {"total": 61, "lists": [{
+            "albumid": 958909, "albumname": "十一月的萧邦", "singer": "周杰伦",
+            "songcount": 12, "publish_time": "2005-11-01",
+            "img": "http://imge.kugou.com/stdmusic/240/x.jpg"
+        }]}}),
+    );
+    let (app, _dir) = app(mock);
+
+    let songs = app.search("夜曲", 1).await.unwrap();
+    assert_eq!(songs.items[0].name, "夜曲");
+    assert_eq!(songs.items[0].singer, "周杰伦");
+    assert_eq!(songs.cursor.as_deref(), Some("2"), "满页且未达总数时应有下一页");
+
+    let playlists = app.search_playlists("夜曲", 1).await.unwrap();
+    assert_eq!(playlists.items[0].name, "夜曲合集");
+    assert_eq!(playlists.items[0].count, 146);
+    assert_eq!(playlists.cursor.as_deref(), Some("2"));
+
+    let artists = app.search_artists("周杰伦", 1).await.unwrap();
+    assert_eq!(artists.items[0].name, "周杰伦");
+    assert_eq!(artists.items[0].song_count, 1856);
+    assert_eq!(artists.cursor.as_deref(), Some("2"));
+
+    let albums = app.search_albums("夜曲", 1).await.unwrap();
+    assert_eq!(albums.items[0].name, "十一月的萧邦");
+    assert_eq!(albums.items[0].song_count, 12);
+    assert_eq!(albums.cursor.as_deref(), Some("2"));
+}
+
+#[tokio::test]
 async fn quality_falls_back_when_the_preferred_one_is_locked() {
     let mock = Arc::new(MockTransport::new());
     login_stub(&mock);

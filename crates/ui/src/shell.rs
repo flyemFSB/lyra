@@ -66,6 +66,8 @@ pub(crate) struct AppShell {
     history: Vec<Nav>,
     history_idx: usize,
     logged_in: bool,
+    /// 未登录时是否已关闭登录弹窗（关闭后仍可匿名使用搜索）
+    login_dismissed: bool,
     /// 账号昵称（登录态变化时读一次，渲染期直接复用）
     nickname: Option<String>,
     /// 真实用户头像地址（启动后异步拉取，取不到时回退为占位图标）
@@ -182,7 +184,8 @@ impl AppShell {
                 }
             }
         });
-        let initial_nav = if logged_in { Nav::Daily } else { Nav::Login };
+        // 未登录时默认落在搜索页，登录弹窗浮在其上；关闭弹窗即可匿名搜索
+        let initial_nav = if logged_in { Nav::Daily } else { Nav::Search };
         let nickname = read_nickname(&backend.app());
         Self {
             backend,
@@ -190,6 +193,7 @@ impl AppShell {
             history: vec![initial_nav],
             history_idx: 0,
             logged_in,
+            login_dismissed: false,
             nickname,
             avatar: None,
             player,
@@ -241,11 +245,11 @@ impl AppShell {
         let daily = cx.new(|cx| DailyView::new(backend.clone(), shell.clone(), player.clone(), cx));
         let search = cx.new(|cx| SearchView::new(backend.clone(), shell.clone(), player.clone(), window, cx));
         let settings = cx.new(|cx| SettingsView::new(backend.clone(), player.clone(), window, cx));
-        let login = cx.new(|cx| LoginView::new(backend.clone(), window, cx));
+        let login = cx.new(|cx| LoginView::new(backend.clone(), shell.clone(), window, cx));
         let lyrics = cx.new(|cx| LyricsView::new(backend, shell.clone(), player, cx));
 
         // 顶部全局可直接输入的搜索框
-        let top_search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索音乐、歌手、专辑…"));
+        let top_search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索音乐、歌手、专辑、歌单…"));
         let search_for_sub = search.clone();
         // 订阅回调拿到的 `this` 就是处于更新中的 shell：这里再调一次
         // `shell.update(..)` 会被判定为重入，直接 panic 导致进程退出。
@@ -345,19 +349,16 @@ impl AppShell {
             Msg::SearchArtists(seq, result) => search.update(cx, |view, cx| view.on_artists(seq, result, cx)),
             Msg::SearchPlaylists(seq, result) => search.update(cx, |view, cx| view.on_playlists(seq, result, cx)),
             // 搜索结果里点了专辑/歌手/歌单：拿到的整批曲目直接开播
-            Msg::SearchPlay(result) => {
-                search.update(cx, SearchView::on_play_loaded);
-                match result {
-                    Ok(songs) if !songs.is_empty() => {
-                        self.play_queue(Arc::new(songs), 0, cx);
-                    }
-                    Ok(_) => self.set_toast("没有可播放的曲目".to_owned(), cx),
-                    Err(error) => {
-                        tracing::warn!(%error, "加载搜索结果曲目失败");
-                        self.set_toast(friendly_error_message(&error), cx);
-                    }
+            Msg::SearchPlay(result) => match result {
+                Ok(songs) if !songs.is_empty() => {
+                    self.play_queue(Arc::new(songs), 0, cx);
                 }
-            }
+                Ok(_) => self.set_toast("没有可播放的曲目".to_owned(), cx),
+                Err(error) => {
+                    tracing::warn!(%error, "加载搜索结果曲目失败");
+                    self.set_toast(friendly_error_message(&error), cx);
+                }
+            },
             Msg::Lyrics(seq, result) => {
                 // 忽略过期请求的歌词响应
                 if seq == self.lyrics_seq {
@@ -547,7 +548,7 @@ impl AppShell {
             Nav::Playlists => views.playlists.update(cx, PlaylistsView::ensure),
             Nav::Daily => views.daily.update(cx, DailyView::ensure),
             Nav::Settings => views.settings.update(cx, SettingsView::ensure),
-            Nav::Login | Nav::Search | Nav::Lyrics => {}
+            Nav::Search | Nav::Lyrics => {}
         }
     }
 
@@ -561,7 +562,7 @@ impl AppShell {
             Nav::Playlists => views.playlists.update(cx, PlaylistsView::reload),
             Nav::Daily => views.daily.update(cx, DailyView::reload),
             Nav::Settings => views.settings.update(cx, SettingsView::reload),
-            Nav::Login | Nav::Search | Nav::Lyrics => {}
+            Nav::Search | Nav::Lyrics => {}
         }
     }
 
@@ -989,6 +990,7 @@ impl AppShell {
     /// 处理登录成功事件
     fn on_logged_in(&mut self, cx: &mut Context<Self>) {
         self.logged_in = true;
+        self.login_dismissed = false;
         self.nickname = read_nickname(&self.backend.app());
         self.avatar = None;
         self.request_profile();
@@ -1006,6 +1008,7 @@ impl AppShell {
     /// 处理退出登录事件
     fn on_logged_out(&mut self, cx: &mut Context<Self>) {
         self.logged_in = false;
+        self.login_dismissed = false;
         self.nickname = None;
         self.avatar = None;
         // 清除旧账号视图状态
@@ -1014,8 +1017,32 @@ impl AppShell {
             views.daily.update(cx, DailyView::reset);
             views.lyrics.update(cx, LyricsView::clear);
             views.search.update(cx, SearchView::reset);
+            views.login.update(cx, LoginView::reset);
         }
-        self.set_nav(Nav::Login, cx);
+        self.set_nav(Nav::Search, cx);
+    }
+
+    /// 打开登录弹窗（未登录时）
+    pub(crate) fn open_login(&mut self, cx: &mut Context<Self>) {
+        if self.logged_in || !self.login_dismissed {
+            return;
+        }
+        self.login_dismissed = false;
+        cx.notify();
+    }
+
+    /// 关闭登录弹窗（转为匿名使用搜索页）
+    pub(crate) fn close_login(&mut self, cx: &mut Context<Self>) {
+        if self.logged_in || self.login_dismissed {
+            return;
+        }
+        self.login_dismissed = true;
+        cx.notify();
+    }
+
+    /// 登录弹窗是否应当展示
+    fn login_modal_open(&self) -> bool {
+        !self.logged_in && !self.login_dismissed
     }
 
     /// 展示全局轻提示
@@ -1226,7 +1253,14 @@ impl AppShell {
                     this.text_color(TEXT_MUTED)
                         .hover(|s| s.bg(SURFACE_HOVER).text_color(TEXT_PRIMARY))
                 })
-                .on_click(cx.listener(move |shell, _event, _window, cx| shell.set_nav(nav, cx)))
+                .on_click(cx.listener(move |shell, _event, _window, cx| {
+                    if !shell.logged_in {
+                        shell.set_toast("登录后即可使用发现与每日推荐".to_owned(), cx);
+                        shell.open_login(cx);
+                        return;
+                    }
+                    shell.set_nav(nav, cx);
+                }))
                 .child(
                     Icon::new(icon)
                         .size(px(15.0))
@@ -1238,276 +1272,310 @@ impl AppShell {
         }
         column = column.child(nav_column);
 
-        // 歌单分类与列表区（折叠面板 Accordion）
-        let (created_entries, collected_entries, selected, loading_playlists) = if let Some(views) = self.views.as_ref()
-        {
-            let p = views.playlists.read(cx);
-            let mut created = Vec::new();
-            let mut collected = Vec::new();
-            for (index, list) in p.playlists.iter().enumerate() {
-                let entry = PlaylistEntry {
-                    index,
-                    name: SharedString::from(list.name.as_str()),
-                    count: SharedString::from(list.count.to_string()),
-                    liked: list.is_liked(),
-                };
-                if list.is_liked() || list.kind != 1 {
-                    created.push(entry);
-                } else {
-                    collected.push(entry);
-                }
-            }
-            (created, collected, p.selected, p.loading_playlists)
-        } else {
-            (Vec::new(), Vec::new(), None, false)
-        };
-
-        // 歌单区域标题与轻量“+”新建图标
-        let playlist_section_header = h_flex()
-            .w_full()
-            .pt_3()
-            .pb_1()
-            .px_2()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(TEXT_FAINT)
-                    .child("我的歌单"),
-            )
-            .child(
-                Button::new("sidebar_new_playlist")
-                    .icon(IconName::Plus)
-                    .ghost()
-                    .small()
-                    .tooltip("新建歌单")
-                    .on_click(cx.listener(|shell, _event, _window, cx| {
-                        shell.set_toast("新建歌单功能开发中".to_owned(), cx);
-                    })),
-            );
-        column = column.child(playlist_section_header);
-
-        macro_rules! render_entry {
-            ($entry:expr, $tab:expr) => {{
-                let index = $entry.index;
-                let active = self.nav == Nav::Playlists && selected == Some(index);
-                let name = $entry.name.clone();
-                let is_liked = $entry.liked;
-                let count = $entry.count.clone();
-
-                div()
-                    .id(("sidebar_playlist", index))
-                    .role(Role::Button)
-                    .w_full()
-                    .px_2()
-                    .py(px(4.0))
-                    .rounded(px(6.0))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .when(active, |this| {
-                        this.bg(hex_rgb(0xf3f4f6))
-                            .text_color(ACCENT_GREEN)
-                            .font_weight(FontWeight::BOLD)
-                    })
-                    .when(!active, |this| {
-                        this.text_color(TEXT_MUTED)
-                            .hover(|style| style.bg(SURFACE_HOVER).text_color(TEXT_PRIMARY))
-                    })
-                    .on_click(cx.listener(move |shell, _event, _window, cx| {
-                        if let Some(views) = shell.views.as_ref() {
-                            views.playlists.update(cx, |p, cx| {
-                                p.tab = $tab;
-                                p.select(index, cx);
-                            });
+        if self.logged_in {
+            // 歌单分类与列表区（折叠面板 Accordion）
+            let (created_entries, collected_entries, selected, loading_playlists) =
+                if let Some(views) = self.views.as_ref() {
+                    let p = views.playlists.read(cx);
+                    let mut created = Vec::new();
+                    let mut collected = Vec::new();
+                    for (index, list) in p.playlists.iter().enumerate() {
+                        let entry = PlaylistEntry {
+                            index,
+                            name: SharedString::from(list.name.as_str()),
+                            count: SharedString::from(list.count.to_string()),
+                            liked: list.is_liked(),
+                        };
+                        if list.is_liked() || list.kind != 1 {
+                            created.push(entry);
+                        } else {
+                            collected.push(entry);
                         }
-                        shell.set_nav(Nav::Playlists, cx);
+                    }
+                    (created, collected, p.selected, p.loading_playlists)
+                } else {
+                    (Vec::new(), Vec::new(), None, false)
+                };
+
+            // 歌单区域标题与轻量“+”新建图标
+            let playlist_section_header = h_flex()
+                .w_full()
+                .pt_3()
+                .pb_1()
+                .px_2()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(TEXT_FAINT)
+                        .child("我的歌单"),
+                )
+                .child(
+                    Button::new("sidebar_new_playlist")
+                        .icon(IconName::Plus)
+                        .ghost()
+                        .small()
+                        .tooltip("新建歌单")
+                        .on_click(cx.listener(|shell, _event, _window, cx| {
+                            shell.set_toast("新建歌单功能开发中".to_owned(), cx);
+                        })),
+                );
+            column = column.child(playlist_section_header);
+
+            macro_rules! render_entry {
+                ($entry:expr, $tab:expr) => {{
+                    let index = $entry.index;
+                    let active = self.nav == Nav::Playlists && selected == Some(index);
+                    let name = $entry.name.clone();
+                    let is_liked = $entry.liked;
+                    let count = $entry.count.clone();
+
+                    div()
+                        .id(("sidebar_playlist", index))
+                        .role(Role::Button)
+                        .w_full()
+                        .px_2()
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .when(active, |this| {
+                            this.bg(hex_rgb(0xf3f4f6))
+                                .text_color(ACCENT_GREEN)
+                                .font_weight(FontWeight::BOLD)
+                        })
+                        .when(!active, |this| {
+                            this.text_color(TEXT_MUTED)
+                                .hover(|style| style.bg(SURFACE_HOVER).text_color(TEXT_PRIMARY))
+                        })
+                        .on_click(cx.listener(move |shell, _event, _window, cx| {
+                            if let Some(views) = shell.views.as_ref() {
+                                views.playlists.update(cx, |p, cx| {
+                                    p.tab = $tab;
+                                    p.select(index, cx);
+                                });
+                            }
+                            shell.set_nav(Nav::Playlists, cx);
+                            cx.notify();
+                        }))
+                        .child(if is_liked {
+                            div()
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded(px(5.0))
+                                .bg(if active {
+                                    ACCENT_GREEN_LIGHT
+                                } else {
+                                    hex_rgb(0xf3f4f6)
+                                })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(Icon::new(IconName::Heart).size(px(13.0)).text_color(if active {
+                                    ACCENT_GREEN
+                                } else {
+                                    hex_rgb(0xef4444)
+                                }))
+                                .into_any_element()
+                        } else {
+                            cover_box(&name, 26.0).into_any_element()
+                        })
+                        .child(div().flex_1().min_w(px(0.0)).text_xs().truncate().child(name))
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(hex_rgb(0x8e8e93))
+                                .child(count),
+                        )
+                }};
+            }
+
+            let mut playlist_tree = v_flex().w_full().gap(px(4.0));
+
+            if loading_playlists && created_entries.is_empty() && collected_entries.is_empty() {
+                playlist_tree = playlist_tree.child(notice_with_icon(IconName::RefreshCw, "加载歌单…"));
+            } else {
+                // 分组一：创建的歌单 Accordion
+                let created_count = created_entries.len();
+                let is_created_open = self.created_playlists_expanded;
+                let created_header = h_flex()
+                    .id("accordion_created_header")
+                    .w_full()
+                    .py(px(4.0))
+                    .px_2()
+                    .rounded(px(5.0))
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .hover(|h| h.bg(SURFACE_HOVER))
+                    .on_click(cx.listener(|shell, _event, _window, cx| {
+                        shell.created_playlists_expanded = !shell.created_playlists_expanded;
                         cx.notify();
                     }))
-                    .child(if is_liked {
-                        div()
-                            .w(px(26.0))
-                            .h(px(26.0))
-                            .rounded(px(5.0))
-                            .bg(if active {
-                                ACCENT_GREEN_LIGHT
-                            } else {
-                                hex_rgb(0xf3f4f6)
-                            })
-                            .flex()
+                    .child(
+                        h_flex()
                             .items_center()
-                            .justify_center()
-                            .child(Icon::new(IconName::Heart).size(px(13.0)).text_color(if active {
-                                ACCENT_GREEN
-                            } else {
-                                hex_rgb(0xef4444)
-                            }))
-                            .into_any_element()
-                    } else {
-                        cover_box(&name, 26.0).into_any_element()
-                    })
-                    .child(div().flex_1().min_w(px(0.0)).text_xs().truncate().child(name))
+                            .gap(px(4.0))
+                            .child(
+                                Icon::new(if is_created_open {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .size(px(12.0))
+                                .text_color(TEXT_FAINT),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(TEXT_MUTED)
+                                    .child("创建的歌单"),
+                            ),
+                    )
                     .child(
                         div()
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hex_rgb(0x8e8e93))
-                            .child(count),
+                            .text_size(px(10.0))
+                            .text_color(TEXT_FAINT)
+                            .child(format!("{created_count}")),
+                    );
+
+                playlist_tree = playlist_tree.child(created_header);
+
+                if is_created_open {
+                    let mut created_list = v_flex().w_full().pl(px(16.0)).gap(px(2.0));
+                    if created_entries.is_empty() && !loading_playlists {
+                        created_list = created_list.child(
+                            div()
+                                .py_1()
+                                .px_2()
+                                .text_size(px(11.0))
+                                .text_color(TEXT_FAINT)
+                                .child("暂无创建歌单"),
+                        );
+                    } else {
+                        for entry in &created_entries {
+                            created_list = created_list.child(render_entry!(entry, PlaylistTab::Created));
+                        }
+                    }
+                    playlist_tree = playlist_tree.child(created_list);
+                }
+
+                // 分组二：收藏的歌单 Accordion
+                let collected_count = collected_entries.len();
+                let is_collected_open = self.collected_playlists_expanded;
+                let collected_header = h_flex()
+                    .id("accordion_collected_header")
+                    .w_full()
+                    .mt_1()
+                    .py(px(4.0))
+                    .px_2()
+                    .rounded(px(5.0))
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .hover(|h| h.bg(SURFACE_HOVER))
+                    .on_click(cx.listener(|shell, _event, _window, cx| {
+                        shell.collected_playlists_expanded = !shell.collected_playlists_expanded;
+                        cx.notify();
+                    }))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(
+                                Icon::new(if is_collected_open {
+                                    IconName::ChevronDown
+                                } else {
+                                    IconName::ChevronRight
+                                })
+                                .size(px(12.0))
+                                .text_color(TEXT_FAINT),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(TEXT_MUTED)
+                                    .child("收藏的歌单"),
+                            ),
                     )
-            }};
-        }
+                    .child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(TEXT_FAINT)
+                            .child(format!("{collected_count}")),
+                    );
 
-        let mut playlist_tree = v_flex().w_full().gap(px(4.0));
+                playlist_tree = playlist_tree.child(collected_header);
 
-        if loading_playlists && created_entries.is_empty() && collected_entries.is_empty() {
-            playlist_tree = playlist_tree.child(notice_with_icon(IconName::RefreshCw, "加载歌单…"));
+                if is_collected_open {
+                    let mut collected_list = v_flex().w_full().pl(px(16.0)).gap(px(2.0));
+                    if collected_entries.is_empty() && !loading_playlists {
+                        collected_list = collected_list.child(
+                            div()
+                                .py_1()
+                                .px_2()
+                                .text_size(px(11.0))
+                                .text_color(TEXT_FAINT)
+                                .child("暂无收藏歌单"),
+                        );
+                    } else {
+                        for entry in &collected_entries {
+                            collected_list = collected_list.child(render_entry!(entry, PlaylistTab::Collected));
+                        }
+                    }
+                    playlist_tree = playlist_tree.child(collected_list);
+                }
+            }
+
+            let playlist_scroll = div()
+                .id("sidebar-playlists-scroll")
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .overflow_y_scrollbar()
+                .child(playlist_tree);
+
+            column = column.child(playlist_scroll);
         } else {
-            // 分组一：创建的歌单 Accordion
-            let created_count = created_entries.len();
-            let is_created_open = self.created_playlists_expanded;
-            let created_header = h_flex()
-                .id("accordion_created_header")
-                .w_full()
-                .py(px(4.0))
-                .px_2()
-                .rounded(px(5.0))
-                .items_center()
-                .justify_between()
-                .cursor_pointer()
-                .hover(|h| h.bg(SURFACE_HOVER))
-                .on_click(cx.listener(|shell, _event, _window, cx| {
-                    shell.created_playlists_expanded = !shell.created_playlists_expanded;
-                    cx.notify();
-                }))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            Icon::new(if is_created_open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(px(12.0))
-                            .text_color(TEXT_FAINT),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(TEXT_MUTED)
-                                .child("创建的歌单"),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(TEXT_FAINT)
-                        .child(format!("{created_count}")),
-                );
-
-            playlist_tree = playlist_tree.child(created_header);
-
-            if is_created_open {
-                let mut created_list = v_flex().w_full().pl(px(16.0)).gap(px(2.0));
-                if created_entries.is_empty() && !loading_playlists {
-                    created_list = created_list.child(
+            column = column.child(
+                v_flex()
+                    .w_full()
+                    .mt_3()
+                    .px_3()
+                    .py_3()
+                    .gap(px(5.0))
+                    .rounded(px(10.0))
+                    .bg(CANVAS_BG)
+                    .border_1()
+                    .border_color(CARD_BORDER)
+                    .child(
+                        h_flex()
+                            .gap(px(6.0))
+                            .items_center()
+                            .child(Icon::new(IconName::Heart).size(px(13.0)).text_color(ACCENT_GREEN))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(TEXT_PRIMARY)
+                                    .child("登录后同步你的歌单"),
+                            ),
+                    )
+                    .child(
                         div()
-                            .py_1()
-                            .px_2()
                             .text_size(px(11.0))
                             .text_color(TEXT_FAINT)
-                            .child("暂无创建歌单"),
-                    );
-                } else {
-                    for entry in &created_entries {
-                        created_list = created_list.child(render_entry!(entry, PlaylistTab::Created));
-                    }
-                }
-                playlist_tree = playlist_tree.child(created_list);
-            }
-
-            // 分组二：收藏的歌单 Accordion
-            let collected_count = collected_entries.len();
-            let is_collected_open = self.collected_playlists_expanded;
-            let collected_header = h_flex()
-                .id("accordion_collected_header")
-                .w_full()
-                .mt_1()
-                .py(px(4.0))
-                .px_2()
-                .rounded(px(5.0))
-                .items_center()
-                .justify_between()
-                .cursor_pointer()
-                .hover(|h| h.bg(SURFACE_HOVER))
-                .on_click(cx.listener(|shell, _event, _window, cx| {
-                    shell.collected_playlists_expanded = !shell.collected_playlists_expanded;
-                    cx.notify();
-                }))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            Icon::new(if is_collected_open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(px(12.0))
-                            .text_color(TEXT_FAINT),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(TEXT_MUTED)
-                                .child("收藏的歌单"),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(TEXT_FAINT)
-                        .child(format!("{collected_count}")),
-                );
-
-            playlist_tree = playlist_tree.child(collected_header);
-
-            if is_collected_open {
-                let mut collected_list = v_flex().w_full().pl(px(16.0)).gap(px(2.0));
-                if collected_entries.is_empty() && !loading_playlists {
-                    collected_list = collected_list.child(
-                        div()
-                            .py_1()
-                            .px_2()
-                            .text_size(px(11.0))
-                            .text_color(TEXT_FAINT)
-                            .child("暂无收藏歌单"),
-                    );
-                } else {
-                    for entry in &collected_entries {
-                        collected_list = collected_list.child(render_entry!(entry, PlaylistTab::Collected));
-                    }
-                }
-                playlist_tree = playlist_tree.child(collected_list);
-            }
+                            .child("创建与收藏的歌单会显示在这里"),
+                    ),
+            );
         }
-
-        let playlist_scroll = div()
-            .id("sidebar-playlists-scroll")
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .overflow_y_scrollbar()
-            .child(playlist_tree);
-
-        column = column.child(playlist_scroll);
 
         // 底部用户胶囊与设置区（固定于侧边栏底部）
         let username = self.nickname.clone().unwrap_or_else(|| {
@@ -1549,7 +1617,7 @@ impl AppShell {
                 if shell.logged_in {
                     shell.set_nav(Nav::Settings, cx);
                 } else {
-                    shell.set_nav(Nav::Login, cx);
+                    shell.open_login(cx);
                 }
             }))
             .child(
@@ -2159,6 +2227,27 @@ impl AppShell {
 
         Some(crate::motion::drawer_entrance(panel, ("queue_drawer_panel", self.queue_seq)).into_any_element())
     }
+
+    /// 未登录时的居中登录弹窗（含半透明遮罩，阻止操作底层页面）
+    fn login_modal(&self) -> Option<AnyElement> {
+        if !self.login_modal_open() {
+            return None;
+        }
+        let views = self.views.as_ref()?;
+        Some(
+            div()
+                .id("login_modal_backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(0x0f172a66))
+                .on_mouse_down(MouseButton::Left, |_event, _window, cx| cx.stop_propagation())
+                .child(views.login.clone())
+                .into_any_element(),
+        )
+    }
 }
 
 impl Render for AppShell {
@@ -2221,7 +2310,6 @@ impl Render for AppShell {
             Nav::Search => views.search.clone().into_any_element(),
             Nav::Lyrics => views.lyrics.clone().into_any_element(),
             Nav::Settings => views.settings.clone().into_any_element(),
-            Nav::Login => views.login.clone().into_any_element(),
         };
 
         let lyrics_exit_overlay = if self.closing_lyrics {
@@ -2278,6 +2366,7 @@ impl Render for AppShell {
             .children(self.toast_element(cx))
             // 菜单用窗口坐标定位，必须挂在窗口根节点下
             .children(self.row_menu_overlay(window, cx))
+            .children(self.login_modal())
             .into_any_element()
     }
 }
