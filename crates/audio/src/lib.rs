@@ -1,4 +1,3 @@
-//! 音频引擎：流式拉取、解码、重采样与跨线程播放管线。
 #![forbid(unsafe_code)]
 
 mod decoder;

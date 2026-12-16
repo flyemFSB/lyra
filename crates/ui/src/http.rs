@@ -1,23 +1,19 @@
-//! GPUI 网络客户端桥接：基于 reqwest 与 Tokio 运行时实现 GPUI 的 HttpClient 接口。
-
 use futures::future::BoxFuture;
 use gpui_kit::http_client::http::HeaderValue;
 use gpui_kit::http_client::{AsyncBody, HttpClient, Request, Response, Url};
 
-/// 基于共享 Tokio 运行时与 reqwest 的 HTTP 客户端
 pub(crate) struct LyraHttpClient {
     client: reqwest::Client,
     runtime: tokio::runtime::Handle,
 }
 
 impl LyraHttpClient {
-    /// 构造新的客户端实例
     pub(crate) fn new(runtime: tokio::runtime::Handle) -> Self {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .pool_max_idle_per_host(10)
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .unwrap_or_default();
         Self { client, runtime }
     }
 }
@@ -40,15 +36,9 @@ impl HttpClient for LyraHttpClient {
             let uri = parts.uri.to_string();
             let method = parts.method;
 
-            // 在 Tokio 工作线程池中安全执行异步 HTTP 请求，避免 GPUI 执行器缺少 Tokio Reactor 上下文
             let response_task = runtime.spawn(async move {
-                let reqwest_method = match method.as_str() {
-                    "GET" => reqwest::Method::GET,
-                    "POST" => reqwest::Method::POST,
-                    "HEAD" => reqwest::Method::HEAD,
-                    other => reqwest::Method::from_bytes(other.as_bytes())
-                        .map_err(|e| anyhow::anyhow!("无效 HTTP 方法: {e}"))?,
-                };
+                let reqwest_method = reqwest::Method::from_bytes(method.as_str().as_bytes())
+                    .map_err(|e| anyhow::anyhow!("无效 HTTP 方法: {e}"))?;
 
                 let mut req_builder = client.request(reqwest_method, &uri);
                 for (name, value) in &parts.headers {

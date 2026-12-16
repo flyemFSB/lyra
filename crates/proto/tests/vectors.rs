@@ -1,5 +1,3 @@
-//! 黄金向量测试（对齐逆向参考实现）。
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use lyra_proto::consts::{APPID, CLIENTVER};
@@ -32,8 +30,6 @@ fn p1() -> Params {
     p
 }
 
-// 签名测试
-
 #[test]
 fn signature_android_with_body() {
     let body = r#"{"listid":2,"userid":2043841403}"#;
@@ -53,7 +49,6 @@ fn signature_web_with_body() {
 
 #[test]
 fn signature_android_with_astral_keyword() {
-    // 包含中文与 Emoji 时的排序与拼接验证
     let mut p = Params::new();
     p.set("keyword", "周杰伦 🎵")
         .set("page", 1)
@@ -76,19 +71,6 @@ fn signature_android_renders_object_values_as_json() {
     assert_eq!(sign::signature_android(&p, ""), "54c2b61dd1e9550ed43e3ba1dc63c020");
 }
 
-// 前缀 + 数字键对的签名向量
-//
-// 这组参数里 `hash` 是 `hash2` 的严格前缀且后一位是数字（'2' = 0x32 < '=' = 0x3D），
-// 因此「先拼 k=v 再整串排序」与「按 key 排序」会给出**不同**的拼接顺序。
-// 既有向量（p1 / 关键字 / JSON 值）的参数集都没有这种键对，无法区分两条规则，
-// 于是这里为两条规则各钉一个黄金向量，防止将来被无意互换。
-//
-// 期望值由 Node 独立计算：
-//   md5(SALT + sorted_kv + body + SALT)
-//   sorted_kv(按键) = "hash=ABC123hash2=DEF456page=1pagesize=30"
-//   sorted_kv(整串) = "hash2=DEF456hash=ABC123page=1pagesize=30"
-
-/// 含前缀 + 数字键对的参数集
 fn prefix_params() -> Params {
     let mut p = Params::new();
     p.set("hash", "ABC123")
@@ -100,7 +82,6 @@ fn prefix_params() -> Params {
 
 #[test]
 fn signature_android_prefix_keys_pins_the_sort_by_key_rule() {
-    // 钉住「按 key 排序」规则：hash 排在 hash2 之前
     let body = r#"{"page":1}"#;
     assert_eq!(
         prefix_params().sorted_kv_by_key(),
@@ -114,7 +95,6 @@ fn signature_android_prefix_keys_pins_the_sort_by_key_rule() {
 
 #[test]
 fn signature_web_prefix_keys_pins_the_sort_by_whole_string_rule() {
-    // 钉住「整串排序」规则：'2' < '='，因此 hash2 排在 hash 之前
     let body = r#"{"page":1}"#;
     assert_eq!(prefix_params().sorted_kv(), "hash2=DEF456hash=ABC123page=1pagesize=30");
     assert_eq!(
@@ -125,7 +105,6 @@ fn signature_web_prefix_keys_pins_the_sort_by_whole_string_rule() {
 
 #[test]
 fn the_two_signature_rules_cannot_be_interchanged() {
-    // 两条规则在「前缀 + 数字」键对上必须给出不同的签名
     let body = r#"{"page":1}"#;
     assert_ne!(
         sign::signature_android(&prefix_params(), body),
@@ -133,11 +112,8 @@ fn the_two_signature_rules_cannot_be_interchanged() {
     );
 }
 
-// 密码学测试
-
 #[test]
 fn aes_derived_matches_reference() {
-    // 派生密钥 AES 加密一致性
     let plain = r#"{"mobile":"13800138000","code":"123456"}"#;
     let boxed = cipher::aes_encrypt_derived_with(plain, "abcdefghijklmnop").unwrap();
     let hex = boxed.hex.as_str();
@@ -194,7 +170,6 @@ fn cloudlist_body_matches_reference() {
 
 #[test]
 fn rsa_raw_matches_reference_byte_for_byte() {
-    // 无填充 RSA 模幂加密（用于 song_url_auth 的 pk 字段）
     let hex = cipher::rsa_raw_encrypt_hex(
         br#"{"token":"T","clienttime":1750000000}"#,
         lyra_proto::consts::RSA_PUBLIC,
@@ -208,7 +183,6 @@ fn rsa_raw_matches_reference_byte_for_byte() {
 
 #[test]
 fn pem_keys_are_pinned_by_hash() {
-    // 校验公钥指纹，防误替换
     assert_eq!(
         cipher::sha256_hex(lyra_proto::consts::RSA_PUBLIC.as_bytes()),
         "294df941e0bea5640abbcc24842d3a8d082c7d15169da587432e8cc6eec697fc"
@@ -221,7 +195,6 @@ fn pem_keys_are_pinned_by_hash() {
 
 #[test]
 fn each_key_has_the_modulus_size_its_padding_path_needs() {
-    // 校验公钥模长与填充格式
     assert_eq!(
         cipher::rsa_raw_encrypt_hex(b"{}", lyra_proto::consts::RSA_PUBLIC)
             .unwrap()
@@ -231,10 +204,8 @@ fn each_key_has_the_modulus_size_its_padding_path_needs() {
     );
     let sid = cipher::rsa_oaep_sha256_base64(b"k", lyra_proto::consts::FP_RSA_PUBLIC).unwrap();
     assert_eq!(cipher::base64_decode(&sid).unwrap().len(), 256, "指纹公钥是 2048 位");
-    // PKCS#1 v1.5 与无填充模幂对比
     let pkcs1 = cipher::rsa_pkcs1_encrypt_hex(b"{}", lyra_proto::consts::RSA_PUBLIC).unwrap();
     assert_eq!(pkcs1.len(), 256);
-    // 方案 §5.2 / §5.5：cloudlist 的 p 字段是大写十六进制
     assert!(
         pkcs1.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase()),
         "PKCS#1 输出必须是大写十六进制：{pkcs1}"
@@ -250,8 +221,6 @@ fn krc_decode_matches_reference() {
     let blob = "a3JjMTjb0r5weMKMGfv45Jmq2N+ngpspRU/kT1FAmifV";
     assert_eq!(cipher::krc_decode_base64(blob).unwrap(), "<krc>hello 歌词</krc>");
 }
-
-// 设备与指纹测试
 
 #[test]
 fn mid_matches_reference() {
@@ -284,7 +253,6 @@ fn fingerprint_sid_and_edt_match_reference() {
     )
     .unwrap();
     assert_eq!(sim.edt, GOLDEN_EDT.trim_end());
-    // 校验 SID 长度与 Base64 解码
     assert_eq!(sim.sid.len(), GOLDEN_SID.trim_end().len());
     assert!(cipher::base64_decode(&sim.sid).is_ok());
     assert_eq!(cipher::base64_decode(&sim.sid).unwrap().len(), 256, "2048-bit 密钥");

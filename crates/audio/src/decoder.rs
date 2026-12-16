@@ -1,44 +1,33 @@
-//! 音频解码层：基于 Symphonia 将输入流解码为交织 f32 PCM。
-
 use std::io::{ErrorKind as IoErrorKind, Read, Seek, SeekFrom};
 use std::sync::Mutex;
 
-use symphonia::core::audio::{AudioBufferRef, SampleBuffer};
+use symphonia::core::audio::{AudioBuffer, AudioBufferRef, Signal as _};
 use symphonia::core::codecs::{CODEC_TYPE_NULL, Decoder as SymphoniaDecoder, DecoderOptions};
+use symphonia::core::conv::IntoSample;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::sample::Sample;
 
 use crate::{Error, ReadSeek};
 
-/// 连续解码错误的容忍上限
-///
-/// 单帧损坏是常见的（网络抖动、文件轻微截断），跳过即可；
-/// 但如果**每一帧**都失败，继续"跳过"就会一路走到 EOF，
-/// 引擎会误判为"正常播完"并切到下一首。这里给一个上限把它变成显式失败。
 const MAX_DECODE_ERRORS: u32 = 32;
 
-/// 解码后的 PCM 音频数据（仅供测试与离线工具使用）
 #[cfg(test)]
 #[derive(Debug, Clone)]
 struct Decoded {
-    /// 采样率（Hz）
     sample_rate: u32,
-    /// 声道数
     channels: usize,
-    /// 交织 PCM 样本
     samples: Vec<f32>,
 }
 
 #[cfg(test)]
 impl Decoded {
-    /// 音频帧数（样本数 / 声道数）
     fn frames(&self) -> usize {
         self.samples.len().checked_div(self.channels).unwrap_or(0)
     }
 
-    /// 音频时长（毫秒）
     fn duration_ms(&self) -> u64 {
         if self.sample_rate == 0 {
             0
@@ -48,14 +37,12 @@ impl Decoded {
     }
 }
 
-/// 适配 ReadSeek 为 Symphonia MediaSource
 struct SharedSource {
     inner: Mutex<Box<dyn ReadSeek + Send>>,
 }
 
 impl Read for SharedSource {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        // 获取内部可变引用进行读取
         match self.inner.get_mut() {
             Ok(s) => s.read(buf),
             Err(e) => e.into_inner().read(buf),
@@ -82,33 +69,23 @@ impl MediaSource for SharedSource {
     }
 }
 
-/// 解码出的一个音频块
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DecodedChunk {
-    /// 交织 PCM 样本
     pub samples: Vec<f32>,
-    /// 实际声道数（以解码结果为准，不信任容器的声明）
     pub channels: usize,
-    /// 实际采样率（以解码结果为准）
     pub sample_rate: u32,
 }
 
-/// 音频流分包解码器
 pub struct Decoder {
     format: Box<dyn FormatReader>,
     codec: Box<dyn SymphoniaDecoder>,
     track_id: u32,
     sample_rate: u32,
     channels: usize,
-    /// 连续解码错误计数
     decode_errors: u32,
 }
 
 impl Decoder {
-    /// 打开音频流并探测格式
-    ///
-    /// symphonia 0.5 的格式探测完全基于内容（`Probe::format` 会忽略 `Hint`），
-    /// 因此这里不接收扩展名参数 —— 传了也没有任何作用。
     pub fn open(reader: Box<dyn ReadSeek + Send>) -> Result<Self, Error> {
         let source = SharedSource {
             inner: Mutex::new(reader),
@@ -156,25 +133,22 @@ impl Decoder {
         })
     }
 
-    /// 获取采样率（Hz）
     #[must_use]
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
 
-    /// 获取声道数
     #[must_use]
     pub fn channels(&self) -> usize {
         self.channels
     }
 
-    /// 解码下一个音频数据块（到达流末尾返回 Ok(None)）
-    pub fn next_chunk(&mut self) -> Result<Option<DecodedChunk>, Error> {
+    pub(crate) fn next_chunk_into(&mut self, out: &mut DecodedChunk) -> Result<bool, Error> {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(p) => p,
                 Err(SymphoniaError::IoError(e)) if e.kind() == IoErrorKind::UnexpectedEof => {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 Err(SymphoniaError::ResetRequired) => {
                     self.codec.reset();
@@ -189,22 +163,16 @@ impl Decoder {
 
             match self.codec.decode(&packet) {
                 Ok(audio) => {
-                    if let Some((samples, channels, sample_rate)) = interleave(&audio) {
-                        self.decode_errors = 0;
-                        // 以实际解码结果为准：个别容器会少报声道数，
-                        // 沿用声明值会让声道映射错乱（音频失真）。
-                        self.channels = channels;
-                        self.sample_rate = sample_rate;
-                        return Ok(Some(DecodedChunk {
-                            samples,
-                            channels,
-                            sample_rate,
-                        }));
-                    }
-                    // 跳过空帧包
+                    let Some((channels, sample_rate)) = interleave_into(&audio, &mut out.samples) else {
+                        continue;
+                    };
+                    self.decode_errors = 0;
+                    self.channels = channels;
+                    self.sample_rate = sample_rate;
+                    out.channels = channels;
+                    out.sample_rate = sample_rate;
+                    return Ok(true);
                 }
-                // 单帧损坏可以跳过，但连续失败必须报错，
-                // 否则整条音轨损坏时会一路"跳过"到 EOF，被误判成正常播完。
                 Err(SymphoniaError::DecodeError(_)) => {
                     self.decode_errors += 1;
                     if self.decode_errors >= MAX_DECODE_ERRORS {
@@ -214,28 +182,66 @@ impl Decoder {
                     }
                 }
                 Err(SymphoniaError::IoError(e)) if e.kind() == IoErrorKind::UnexpectedEof => {
-                    return Ok(None);
+                    return Ok(false);
                 }
                 Err(e) => return Err(Error::Decode(e.to_string())),
             }
         }
     }
+
+    pub fn next_chunk(&mut self) -> Result<Option<DecodedChunk>, Error> {
+        let mut chunk = DecodedChunk::default();
+        if self.next_chunk_into(&mut chunk)? {
+            Ok(Some(chunk))
+        } else {
+            Ok(None)
+        }
+    }
 }
 
-/// 提取交织 f32 样本与实际规格（空帧包返回 None）
-fn interleave(audio: &AudioBufferRef<'_>) -> Option<(Vec<f32>, usize, u32)> {
-    if audio.frames() == 0 {
+fn copy_interleaved<S>(src: &AudioBuffer<S>, out: &mut Vec<f32>)
+where
+    S: Sample + IntoSample<f32>,
+{
+    let frames = src.frames();
+    let channels = src.spec().channels.count();
+    if channels == 0 {
+        return;
+    }
+    out.resize(frames * channels, 0.0);
+    for ch in 0..channels {
+        let plane = src.chan(ch);
+        for (dst, sample) in out[ch..].iter_mut().step_by(channels).zip(plane) {
+            *dst = (*sample).into_sample();
+        }
+    }
+}
+
+fn interleave_into(audio: &AudioBufferRef<'_>, out: &mut Vec<f32>) -> Option<(usize, u32)> {
+    let frames = audio.frames();
+    if frames == 0 {
         return None;
     }
     let spec = audio.spec();
     let channels = spec.channels.count();
     let sample_rate = spec.rate;
-    let mut buf = SampleBuffer::<f32>::new(audio.frames() as u64, *spec);
-    buf.copy_interleaved_ref(audio.clone());
-    Some((buf.samples().to_vec(), channels, sample_rate))
+    out.clear();
+    out.reserve(frames.saturating_mul(channels));
+    match audio {
+        AudioBufferRef::U8(buf) => copy_interleaved(buf, out),
+        AudioBufferRef::U16(buf) => copy_interleaved(buf, out),
+        AudioBufferRef::U24(buf) => copy_interleaved(buf, out),
+        AudioBufferRef::U32(buf) => copy_interleaved(buf, out),
+        AudioBufferRef::S8(buf) => copy_interleaved(buf, out),
+        AudioBufferRef::S16(buf) => copy_interleaved(buf, out),
+        AudioBufferRef::S24(buf) => copy_interleaved(buf, out),
+        AudioBufferRef::S32(buf) => copy_interleaved(buf, out),
+        AudioBufferRef::F32(buf) => copy_interleaved(buf, out),
+        AudioBufferRef::F64(buf) => copy_interleaved(buf, out),
+    }
+    Some((channels, sample_rate))
 }
 
-/// 一次性解码整条音频流（仅供测试与离线工具使用）
 #[cfg(test)]
 fn decode_all(reader: Box<dyn ReadSeek + Send>) -> Result<Decoded, Error> {
     let mut decoder = Decoder::open(reader)?;
@@ -258,7 +264,6 @@ mod tests {
     use super::*;
     use std::f32::consts::TAU;
 
-    /// 生成测试用正弦波 WAV 流
     pub(crate) fn sine_wav(seconds: f32) -> Box<dyn ReadSeek + Send> {
         let spec = hound::WavSpec {
             channels: 1,
@@ -283,14 +288,15 @@ mod tests {
 
     #[test]
     fn zero_frame_packets_are_skipped_instead_of_panicking() {
-        // 跳过 0 帧包，防止切片越界恐慌
         use std::borrow::Cow;
-        use symphonia::core::audio::{AudioBuffer, Channels, Signal, SignalSpec};
 
-        let spec = SignalSpec::new(44_100, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+        let spec = symphonia::core::audio::SignalSpec::new(
+            44_100,
+            symphonia::core::audio::Channels::FRONT_LEFT | symphonia::core::audio::Channels::FRONT_RIGHT,
+        );
         let empty = AudioBuffer::<f32>::new(0, spec);
         assert_eq!(empty.frames(), 0);
-        assert!(interleave(&AudioBufferRef::F32(Cow::Borrowed(&empty))).is_none());
+        assert!(interleave_into(&AudioBufferRef::F32(Cow::Borrowed(&empty)), &mut Vec::new()).is_none());
     }
 
     #[test]

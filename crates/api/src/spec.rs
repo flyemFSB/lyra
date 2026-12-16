@@ -1,5 +1,3 @@
-//! HTTP 请求装配：管理公共参数、协议头与防篡改签名。
-
 use std::borrow::Cow;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -9,27 +7,14 @@ use lyra_proto::{Params, Val, sign_key, signature_android};
 use crate::error::{Error, Result};
 use crate::transport::{Method, Request};
 
-/// 默认 API 网关
 pub const GATEWAY: &str = "https://gateway.kugou.com";
-/// 短信登录重试网关
 pub const LOGIN_GATEWAY: &str = "https://loginserviceretry.kugou.com";
-/// 验证码下发服务（明文 HTTP 协议）
-///
-/// shortcut: 上游 `login.user.kugou.com` 的 TLS 握手失败（实测 https 不可用，
-/// http 可用且返回正常业务码），因此发码请求只能走明文 HTTP。
-/// 风险是同网段中间人可改写请求体（改 pk/params 即可让上游给任意号码发码）。
-/// 当上游支持 HTTPS 时改回 `https://` 即可，其余代码无需改动。
 pub const CAPTCHA_BASE: &str = "http://login.user.kugou.com";
-/// 设备注册服务
 pub const USER_SERVICE: &str = "https://userservice.kugou.com";
-/// 歌词服务
 pub const LYRICS_BASE: &str = "https://lyrics.kugou.com";
-/// 会员服务
 pub const VIP_BASE: &str = "https://kugouvip.kugou.com";
-/// 云歌单服务路由网关
 pub const CLOUD_ROUTER: &str = "cloudlist.service.kugou.com";
 
-/// 获取当前 Unix 毫秒时间戳
 #[must_use]
 pub fn now_millis() -> i64 {
     SystemTime::now()
@@ -37,72 +22,56 @@ pub fn now_millis() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// 获取当前 Unix 秒级时间戳
 #[must_use]
 pub fn now_secs() -> i64 {
     now_millis() / 1000
 }
 
-/// 会话上下文（包含设备标识与登录态）
 #[derive(Debug, Clone)]
 pub struct Session {
-    /// 设备指纹信息
     pub device: lyra_proto::Device,
-    /// 账号信息（未登录为 None）
     pub account: Option<Account>,
 }
 
-/// 账号登录凭据
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
-    /// 用户 ID
     pub userid: i64,
-    /// 登录令牌
     pub token: String,
-    /// VIP 会员类型
     pub vip_type: i64,
-    /// VIP 令牌
     pub vip_token: String,
 }
 
 impl Session {
-    /// 根据设备指纹创建未登录会话
     #[must_use]
     pub fn new(device: lyra_proto::Device) -> Self {
         Self { device, account: None }
     }
 
-    /// 附加账号登录凭据
     #[must_use]
     pub fn with_account(mut self, account: Account) -> Self {
         self.account = Some(account);
         self
     }
 
-    /// 更新或清除登录态
     pub fn set_account(&mut self, account: Option<Account>) {
         self.account = account;
     }
 
-    /// 获取当前用户 ID（未登录返回 0）
     #[must_use]
     pub fn userid(&self) -> i64 {
         self.account.as_ref().map_or(0, |a| a.userid)
     }
 
-    /// 获取当前登录 Token（未登录返回空串）
     #[must_use]
     pub fn token(&self) -> &str {
         self.account.as_ref().map_or("", |a| a.token.as_str())
     }
 
-    /// 获取会员类型
     #[must_use]
     pub fn vip_type(&self) -> i64 {
         self.account.as_ref().map_or(0, |a| a.vip_type)
     }
 
-    /// 检查是否处于已登录状态
     #[must_use]
     pub fn is_logged_in(&self) -> bool {
         self.account
@@ -110,50 +79,34 @@ impl Session {
             .is_some_and(|a| a.userid != 0 && !a.token.is_empty())
     }
 
-    /// 获取设备指纹 `dfid`（未注册时返回 `"-"`）
     #[must_use]
     pub fn dfid(&self) -> &str {
         self.device.dfid_or_dash()
     }
 }
 
-/// 请求构建规格
 #[derive(Debug, Clone)]
 pub struct RequestSpec {
-    /// HTTP 请求方法
     pub method: Method,
-    /// 基础 URL
     pub base_url: String,
-    /// 相对路径
     pub path: String,
-    /// 业务请求参数
     pub params: Params,
-    /// JSON 请求体
     pub body: Option<serde_json::Value>,
-    /// 原始二进制请求体（参与签名计算）
     pub raw_body: Option<Vec<u8>>,
-    /// 自定义请求头
     pub headers: Vec<(String, String)>,
-    /// 是否禁用公共默认参数
     pub clear_default_params: bool,
-    /// 是否追加音源验证密钥 `signKey`
     pub encrypt_key: bool,
-    /// 覆盖本次请求的 `dfid`
     pub dfid_override: Option<String>,
-    /// 签名后追加的额外查询参数
     pub extra_query: Vec<(String, String)>,
-    /// 请求超时时长
     pub timeout: Option<Duration>,
 }
 
 impl RequestSpec {
-    /// 创建 GET 请求规格
     #[must_use]
     pub fn get(path: impl Into<String>) -> Self {
         Self::new(Method::Get, path)
     }
 
-    /// 创建 POST 请求规格
     #[must_use]
     pub fn post(path: impl Into<String>) -> Self {
         Self::new(Method::Post, path)
@@ -176,24 +129,18 @@ impl RequestSpec {
         }
     }
 
-    /// 覆盖基础 URL
     #[must_use]
     pub fn base(mut self, base: impl Into<String>) -> Self {
         self.base_url = base.into();
         self
     }
 
-    /// 添加单个查询参数
     #[must_use]
     pub fn param(mut self, key: impl Into<String>, value: impl Into<Val>) -> Self {
         self.params.set(key, value);
         self
     }
 
-    /// 设置 JSON 请求体
-    ///
-    /// 与 [`RequestSpec::raw_body`] 互斥：二者只能取其一，
-    /// 否则签名用的请求体与实际发出的请求体会不一致。
     #[must_use]
     pub fn body(mut self, body: serde_json::Value) -> Self {
         self.raw_body = None;
@@ -201,9 +148,6 @@ impl RequestSpec {
         self
     }
 
-    /// 设置原始二进制请求体
-    ///
-    /// 与 [`RequestSpec::body`] 互斥：二者只能取其一。
     #[must_use]
     pub fn raw_body(mut self, body: impl Into<Vec<u8>>) -> Self {
         self.body = None;
@@ -211,56 +155,46 @@ impl RequestSpec {
         self
     }
 
-    /// 添加自定义请求头
     #[must_use]
     pub fn header(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.push((key.into(), value.into()));
         self
     }
 
-    /// 禁用公共默认参数
     #[must_use]
     pub fn clear_default_params(mut self) -> Self {
         self.clear_default_params = true;
         self
     }
 
-    /// 启用音源验证密钥追加
     #[must_use]
     pub fn encrypt_key(mut self) -> Self {
         self.encrypt_key = true;
         self
     }
 
-    /// 覆盖本次请求的设备指纹 `dfid`
     #[must_use]
     pub fn dfid(mut self, dfid: impl Into<String>) -> Self {
         self.dfid_override = Some(dfid.into());
         self
     }
 
-    /// 添加不参与签名的查询参数
     #[must_use]
     pub fn extra_query(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.extra_query.push((key.into(), value.into()));
         self
     }
-    /// 设置请求超时时长
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
     }
 
-    /// 检查请求是否包含登录 Token
     #[must_use]
     pub fn requires_login(&self) -> bool {
         self.params.contains("token") || self.body.as_ref().is_some_and(|body| body.get("token").is_some())
     }
 
-    /// 装配并生成可发送的 HTTP 请求
-    ///
-    /// 该过程不会失败：签名、参数拼装与请求体序列化都是确定性的。
     #[must_use]
     pub fn build(&self, session: &Session) -> Request {
         debug_assert!(
@@ -292,7 +226,6 @@ impl RequestSpec {
             params.set(key, value.clone());
         }
 
-        // 注入 signKey 参与签名计算
         if self.encrypt_key {
             let key = sign_key(
                 params.get_str("hash").unwrap_or_default(),
@@ -303,39 +236,32 @@ impl RequestSpec {
             params.set("key", key);
         }
 
-        // 统一请求体序列化以参与签名
         let body_bytes: Option<Vec<u8>> = match (&self.body, &self.raw_body) {
             (Some(value), _) => Some(value.to_string().into_bytes()),
             (None, Some(raw)) => Some(raw.clone()),
             (None, None) => None,
         };
-        // 借用即可：不必为签名再复制一份请求体
         let body_string = body_bytes.as_deref().map_or(Cow::Borrowed(""), String::from_utf8_lossy);
 
         if !params.contains("signature") {
             params.set("signature", signature_android(&params, &body_string));
         }
 
-        let clienttime_header = params.get("clienttime").map(Val::render);
-        let mut protocol_headers: Vec<(String, String)> = vec![
-            ("dfid".to_owned(), dfid.to_owned()),
-            ("mid".to_owned(), session.device.mid.clone()),
-            ("kg-rc".to_owned(), KG_RC.to_owned()),
-            ("kg-thash".to_owned(), KG_THASH.to_owned()),
-            ("kg-rec".to_owned(), KG_REC.to_owned()),
-            ("kg-rf".to_owned(), KG_RF.to_owned()),
-        ];
-        if let Some(clienttime) = clienttime_header {
-            protocol_headers.push(("clienttime".to_owned(), clienttime));
-        }
-
-        let mut layers: Vec<(String, String)> = vec![("User-Agent".to_owned(), UA_DEFAULT.to_owned())];
-        // 存在 JSON 体时自动设置 Content-Type
+        let mut layers: Vec<(String, String)> = Vec::with_capacity(self.headers.len() + 9);
+        layers.push(("User-Agent".to_owned(), UA_DEFAULT.to_owned()));
         if self.body.is_some() {
             layers.push(("Content-Type".to_owned(), "application/json".to_owned()));
         }
         layers.extend(self.headers.iter().cloned());
-        layers.extend(protocol_headers);
+        layers.push(("dfid".to_owned(), dfid.to_owned()));
+        layers.push(("mid".to_owned(), session.device.mid.clone()));
+        layers.push(("kg-rc".to_owned(), KG_RC.to_owned()));
+        layers.push(("kg-thash".to_owned(), KG_THASH.to_owned()));
+        layers.push(("kg-rec".to_owned(), KG_REC.to_owned()));
+        layers.push(("kg-rf".to_owned(), KG_RF.to_owned()));
+        if let Some(clienttime) = params.get("clienttime").map(Val::render) {
+            layers.push(("clienttime".to_owned(), clienttime));
+        }
 
         let mut query = params.to_pairs();
         query.extend(self.extra_query.iter().cloned());
@@ -349,7 +275,6 @@ impl RequestSpec {
     }
 }
 
-/// 从参数表中解析 64 位整数
 fn param_i64(params: &Params, key: &str, fallback: i64) -> i64 {
     params.get(key).map_or(fallback, |value| match value {
         Val::Raw(text) => text.trim().parse::<i64>().unwrap_or(fallback),
@@ -357,7 +282,6 @@ fn param_i64(params: &Params, key: &str, fallback: i64) -> i64 {
     })
 }
 
-/// 拼接 URL 基础路径与子路径并规范化斜杠
 fn combine_urls(base: &str, path: &str) -> String {
     let base = base.trim_end_matches('/');
     let path = path.trim_start_matches('/');
@@ -368,7 +292,6 @@ fn combine_urls(base: &str, path: &str) -> String {
     }
 }
 
-/// 合并请求头并消除大小写重复
 fn merge_headers(layers: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::with_capacity(layers.len());
     for (key, value) in layers {
@@ -380,7 +303,6 @@ fn merge_headers(layers: Vec<(String, String)>) -> Vec<(String, String)> {
     out
 }
 
-/// 校验当前会话已登录
 pub fn ensure_logged_in(session: &Session) -> Result<()> {
     if session.is_logged_in() {
         Ok(())
@@ -446,7 +368,6 @@ mod tests {
 
     #[test]
     fn raw_body_enters_the_signature_and_the_request() {
-        // 设备注册的体是 Base64 密文（不是 JSON），漏出签名会让上游直接判签名错误 20006。
         let raw = "QUJD";
         let request = RequestSpec::post("/risk/v2/r_register_dev")
             .param("part", 1)
@@ -459,7 +380,6 @@ mod tests {
             .find(|(key, _)| key == "signature")
             .map(|(_, value)| value.clone())
             .unwrap();
-        // 用该请求自己的参数重算契约：salt + 排序后的 k=v + body + salt。
         let params = |body: &str| {
             let mut params = lyra_proto::Params::new();
             for (key, value) in &request.query {
@@ -496,7 +416,6 @@ mod tests {
             .build(&session());
         let names: Vec<&str> = request.query.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(names, vec!["hash", "signature"]);
-        // 无时间戳参数时请求头中亦不携带 clienttime。
         assert_eq!(request.get_header("clienttime"), None);
         assert_eq!(request.get_header("dfid"), Some("DfidValue"));
     }
@@ -559,8 +478,6 @@ mod tests {
 
     #[test]
     fn body_and_raw_body_are_mutually_exclusive() {
-        // 二者只能取其一：否则签名用的体与实际发出的体会不一致。
-        // 后设置的胜出，另一个被清空。
         let raw_first = RequestSpec::post("/v1/x")
             .raw_body(b"raw".to_vec())
             .body(serde_json::json!({"a": 1}));

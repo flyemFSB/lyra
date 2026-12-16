@@ -1,4 +1,3 @@
-//! 协议原语：签名算法、加解密、设备标识与行为指纹。
 #![forbid(unsafe_code)]
 
 pub mod cipher;

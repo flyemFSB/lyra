@@ -1,5 +1,3 @@
-//! 电台与分类目录端点。
-
 use lyra_proto::consts::{APPID, CLIENTVER};
 use lyra_proto::sign_params_key;
 
@@ -13,7 +11,6 @@ use crate::spec::now_millis;
 
 const FM_ROUTER: &str = "fm.service.kugou.com";
 
-/// 获取电台全部分类及其频道列表
 pub async fn fm_classes(api: &Api) -> Result<Vec<StationClass>> {
     let session = api.session();
     let date_time = now_millis();
@@ -31,13 +28,12 @@ pub async fn fm_classes(api: &Api) -> Result<Vec<StationClass>> {
     let spec = RequestSpec::post("/v1/class_fm_song")
         .body(body)
         .header("x-router", FM_ROUTER);
-    let value = api.call(spec, Freshness::CATALOG).await?;
+    let value = api.call_shared(spec, Freshness::CATALOG).await?;
     Ok(codec::find_array(&value, &["class_list", "classlist", "list"])
         .map(|items| items.iter().filter_map(StationClass::from_value).collect())
         .unwrap_or_default())
 }
 
-/// 获取系统推荐电台频道列表
 pub async fn fm_recommend(api: &Api) -> Result<Vec<Station>> {
     let session = api.session();
     let date_time = now_millis();
@@ -56,13 +52,12 @@ pub async fn fm_recommend(api: &Api) -> Result<Vec<Station>> {
     let spec = RequestSpec::post("/v1/rcmd_list")
         .body(body)
         .header("x-router", FM_ROUTER);
-    let value = api.call(spec, Freshness::CATALOG).await?;
+    let value = api.call_shared(spec, Freshness::CATALOG).await?;
     Ok(codec::find_array(&value, &["fm_list", "fmlist", "list", "data"])
         .map(|items| items.iter().filter_map(Station::from_value).collect())
         .unwrap_or_default())
 }
 
-/// 分页获取指定电台频道歌曲
 pub async fn fm_songs(api: &Api, fmid: &str, fmtype: u32, offset: i64, size: u32) -> Result<Vec<Song>> {
     let session = api.session();
     let date_time = now_millis();
@@ -95,8 +90,7 @@ pub async fn fm_songs(api: &Api, fmid: &str, fmtype: u32, offset: i64, size: u32
         .body(body)
         .header("x-router", FM_ROUTER)
         .header("Content-Type", "application/json");
-    let value = api.call(spec, Freshness::CATALOG).await?;
-    // 提取歌曲数组
+    let value = api.call_shared(spec, Freshness::CATALOG).await?;
     Ok(codec::find_array(&value, &["songs", "song_list"])
         .map(|items| Song::list_from(items))
         .unwrap_or_default())
@@ -158,7 +152,6 @@ mod tests {
     #[tokio::test]
     async fn songs_builds_the_fm_data_array() {
         let mock = Arc::new(MockTransport::new());
-        // 上游真实形态：`data` 是数组，歌曲在它的元素的 `songs` 里。
         mock.on_json(
             "/v1/app_song_list_offset",
             &serde_json::json!({"status": 1, "data": [

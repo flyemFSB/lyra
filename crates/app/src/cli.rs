@@ -1,12 +1,9 @@
-//! 命令行接口实现
-
 use std::io::Read;
 use std::path::PathBuf;
 
 use crate::error::{Error, Result};
 use crate::service::{Kugou, is_mobile};
 
-/// 解析默认数据目录（环境变量优先，缺省时使用本地应用数据路径）
 #[must_use]
 pub fn default_data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("LYRA_DATA_DIR") {
@@ -18,7 +15,6 @@ pub fn default_data_dir() -> PathBuf {
     PathBuf::from(".lyra-data")
 }
 
-/// 命令行使用帮助文本
 #[must_use]
 pub const fn help() -> &'static str {
     "Lyra — Lyra音乐桌面客户端（CLI 模式）
@@ -48,7 +44,6 @@ pub const fn help() -> &'static str {
 "
 }
 
-/// 音质标记（出现在专辑 id 位置时说明参数写错了）
 const QUALITY_TOKENS: &[&str] = &[
     "128",
     "320",
@@ -65,19 +60,16 @@ const QUALITY_TOKENS: &[&str] = &[
     "ogg",
 ];
 
-/// 解析并分发执行命令行子命令
 pub async fn run(args: &[String], runtime: tokio::runtime::Handle) -> Result<()> {
     let Some(command) = args.first().map(String::as_str) else {
         println!("{}", help());
         return Ok(());
     };
     let rest = &args[1..];
-    // 查看帮助无需初始化存储，确保错误时仍可正常显示帮助
     if matches!(command, "help" | "--help" | "-h") {
         println!("{}", help());
         return Ok(());
     }
-    // 先校验参数：非法调用不应创建数据目录、也不应占用数据库
     validate_args(command, rest)?;
 
     let app = Kugou::open(default_data_dir(), runtime)?;
@@ -189,17 +181,11 @@ pub async fn run(args: &[String], runtime: tokio::runtime::Handle) -> Result<()>
             if url.preview_ms > 0 {
                 println!("⚠️ 仅能下载试听片段 {} 秒", url.preview_ms / 1000);
             }
-            let path = app
-                .blobs()
-                // 使用变体哈希隔离不同音质与试听缓存
-                .ensure(&url.url, &url.blob_key(&item.hash), &ext)
-                .await?;
-            // 读取音频文件头魔数校验容器格式
+            let path = app.blobs().ensure(&url.url, &url.blob_key(&item.hash), &ext).await?;
             let mut file = std::fs::File::open(&path)?;
             let mut head = [0_u8; 4];
             let read = match file.read_exact(&mut head) {
                 Ok(()) => head.len(),
-                // 短文件：按实际长度截断（read_exact 不会补零，读到的都是有效字节）
                 Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
                     std::fs::metadata(&path)?.len().min(head.len() as u64) as usize
                 }
@@ -278,14 +264,12 @@ pub async fn run(args: &[String], runtime: tokio::runtime::Handle) -> Result<()>
     Ok(())
 }
 
-/// 获取指定位置的必填命令行参数
 fn required<'a>(args: &'a [String], index: usize, name: &str) -> Result<&'a str> {
     args.get(index)
         .map(String::as_str)
         .ok_or_else(|| Error::Invalid(format!("缺少参数 {name}")))
 }
 
-/// 校验子命令与参数（不打开存储，避免非法调用创建数据目录）
 fn validate_args(command: &str, rest: &[String]) -> Result<()> {
     match command {
         "code" | "login" => {
@@ -321,21 +305,17 @@ fn validate_args(command: &str, rest: &[String]) -> Result<()> {
     }
 }
 
-/// 解析音质参数（位于专辑 id 之后的槽位）
 fn quality_slot(args: &[String]) -> &str {
     args.get(2).map_or("", String::as_str)
 }
 
-/// 解析简要歌曲参数
 fn song_stub(args: &[String]) -> Result<lyra_api::model::Song> {
     let hash = required(args, 0, "hash")?.to_lowercase();
     if hash.len() != 32 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::Invalid(format!("hash 应为 32 位 hex，得到 {hash}")));
     }
-    // 专辑 ID 参数位于音质之前
     let album_id = args.get(1).cloned().unwrap_or_default();
     if !album_id.is_empty() {
-        // 音质标记出现在专辑 id 位置说明少写了空占位符，必须报错而不是静默当成专辑 id
         let lowered = album_id.to_ascii_lowercase();
         if QUALITY_TOKENS.contains(&lowered.as_str()) {
             return Err(Error::Invalid(format!(
@@ -356,7 +336,6 @@ fn song_stub(args: &[String]) -> Result<lyra_api::model::Song> {
     })
 }
 
-/// 解析可选数字参数（缺省时使用默认值，给出时严格校验）
 fn optional_number<T: std::str::FromStr>(args: &[String], index: usize, name: &str, default: T) -> Result<T> {
     args.get(index).map_or(Ok(default), |value| {
         value
@@ -365,7 +344,6 @@ fn optional_number<T: std::str::FromStr>(args: &[String], index: usize, name: &s
     })
 }
 
-/// 格式化打印歌曲列表
 fn print_songs(songs: &[lyra_api::model::Song]) {
     for (index, song) in songs.iter().enumerate() {
         println!(
@@ -380,7 +358,6 @@ fn print_songs(songs: &[lyra_api::model::Song]) {
     println!("共 {} 首", songs.len());
 }
 
-/// 裁剪字符串至指定字符宽度
 fn clip(text: &str, width: usize) -> String {
     let count = text.chars().count();
     if count <= width {
@@ -390,10 +367,8 @@ fn clip(text: &str, width: usize) -> String {
     format!("{head}…")
 }
 
-/// 敏感令牌掩码脱敏（长度足够时才保留前后各 3 个字符）
 fn mask(token: &str) -> String {
     let count = token.chars().count();
-    // 短令牌整体打码，避免泄露大部分内容
     if count <= 8 {
         return "*".repeat(count);
     }
@@ -410,7 +385,6 @@ mod tests {
 
     #[test]
     fn default_data_dir_is_never_empty() {
-        // 验证默认数据目录非空
         assert!(!default_data_dir().as_os_str().is_empty());
     }
 

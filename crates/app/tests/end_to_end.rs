@@ -1,5 +1,3 @@
-//! 应用层集成测试：基于 MockTransport 验证端到端业务流
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;
@@ -9,7 +7,6 @@ use std::time::Duration;
 use lyra_api::transport::{MockTransport, Request, Response, Transport};
 use lyra_app::{Kugou, PlayMode};
 
-// 构造测试登录响应桩
 fn login_stub(mock: &MockTransport) {
     mock.on_json(
         "/v7/login_by_verifycode",
@@ -20,7 +17,6 @@ fn login_stub(mock: &MockTransport) {
     );
 }
 
-// 构造测试歌单与歌曲列表响应桩
 fn library_stubs(mock: &MockTransport) {
     mock.on_json(
         "/v7/get_all_list",
@@ -37,7 +33,6 @@ fn library_stubs(mock: &MockTransport) {
     );
 }
 
-// 构造测试音质权益与播放直链响应桩
 fn playback_stubs(mock: &MockTransport) {
     mock.on_json(
         "/v2/get_res_privilege/lite",
@@ -61,7 +56,6 @@ fn playback_stubs(mock: &MockTransport) {
     );
 }
 
-// 创建装配测试桩的应用门面与临时目录
 fn app(mock: Arc<MockTransport>) -> (Kugou, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store = lyra_store::open_temp_with_secrets(Box::new(lyra_store::MemorySecrets::new())).unwrap();
@@ -77,27 +71,22 @@ async fn full_flow_login_playlists_tracks_song_url() {
     playback_stubs(&mock);
     let (app, _dir) = app(mock.clone());
 
-    // 未登录时访问受限且不发出请求
     assert!(app.playlists().await.is_err());
     assert_eq!(mock.count(), 0, "未登录不应发请求");
 
-    // 执行短信登录
     let account = app.login("13800138000", "123456").await.unwrap();
     assert_eq!(account.userid, 2_043_841_403);
     assert!(app.is_logged_in());
 
-    // 验证令牌持久化成功
     let persisted = app.store().account().unwrap().expect("账号应已落盘");
     assert_eq!(persisted.token, "TOKEN-ABC");
     assert_eq!(persisted.vip_token, "VT");
 
-    // 获取歌单列表
     let lists = app.playlists().await.unwrap();
     assert_eq!(lists.len(), 1);
     assert!(lists[0].is_liked());
     assert_eq!(lists[0].global_collection_id, "gcid-2");
 
-    // 获取歌单歌曲列表
     let page = app.tracks(&lists[0].global_collection_id, 1).await.unwrap();
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].name, "夜曲");
@@ -105,7 +94,6 @@ async fn full_flow_login_playlists_tracks_song_url() {
     assert_eq!(page.items[0].duration_ms, 226_000);
     assert_eq!(page.items[0].fileid, 7);
 
-    // 获取播放直链并校验音质选择
     let url = app.song_url(&page.items[0], "").await.unwrap();
     assert_eq!(url.ext, "flac");
     assert_eq!(url.ext_or_guess(), "flac");
@@ -117,7 +105,6 @@ async fn full_flow_login_playlists_tracks_song_url() {
         Some("flac")
     );
 
-    // 校验请求携带授权票据与签名密钥
     let request = mock.last_request().unwrap();
     let get = |key: &str| request.query.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     assert_eq!(get("auth").unwrap(), "AUTH-TICKET");
@@ -192,7 +179,6 @@ async fn quality_falls_back_when_the_preferred_one_is_locked() {
     app.login("13800138000", "123456").await.unwrap();
     let song = app.tracks("gcid-2", 1).await.unwrap().items.remove(0);
 
-    // 请求未开放音质时回落至最佳可用音质
     let url = app.song_url(&song, "viper_tape").await.unwrap();
     assert_eq!(url.ext, "flac");
     let request = mock.last_request().unwrap();
@@ -229,7 +215,6 @@ async fn upstream_business_error_surfaces_instead_of_panicking() {
 #[tokio::test(start_paused = true)]
 async fn device_registration_retries_while_upstream_returns_empty_data() {
     let mock = Arc::new(MockTransport::new());
-    // 模拟上游返回空数据触发重试机制
     mock.on(
         "/risk/v2/r_register_dev",
         Response::new(200, br#"{"status":1,"error_code":0,"data":[]}"#.to_vec()),
@@ -255,7 +240,6 @@ async fn device_identity_is_generated_once_and_reused() {
     let guid = first.session().device.guid.clone();
     drop(first);
 
-    // 重启数据库验证设备身份标识保持不变
     let second = {
         let store =
             lyra_store::open_with_secrets(path.join("lyra.redb"), Box::new(lyra_store::MemorySecrets::new())).unwrap();
@@ -265,7 +249,6 @@ async fn device_identity_is_generated_once_and_reused() {
     assert_eq!(second.session().device.guid, guid);
 }
 
-// 创建预置 dfid 的应用门面，跳过设备注册阶段
 fn registered_app(mock: Arc<MockTransport>) -> (Kugou, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store = lyra_store::open_temp_with_secrets(Box::new(lyra_store::MemorySecrets::new())).unwrap();
@@ -278,7 +261,6 @@ fn registered_app(mock: Arc<MockTransport>) -> (Kugou, tempfile::TempDir) {
     (app, dir)
 }
 
-// 校验请求体中的外层手机号掩码按裁剪后的号码生成
 fn assert_body_mobile(mock: &MockTransport, path: &str) {
     let request = mock
         .requests()
@@ -313,7 +295,6 @@ async fn login_trims_pasted_whitespace_before_encrypting_the_credentials() {
     assert_body_mobile(&mock, "/v7/login_by_verifycode");
 }
 
-// 验证播放模式支持跨启动持久化
 #[tokio::test]
 async fn play_mode_survives_a_restart() {
     let mock = Arc::new(MockTransport::new());
@@ -331,7 +312,6 @@ async fn play_mode_survives_a_restart() {
         .unwrap();
     }
 
-    // 重启后保持上次配置的播放模式
     let reopened = Kugou::with_transport(
         mock,
         lyra_store::open_with_secrets(&path, Box::new(lyra_store::MemorySecrets::new())).unwrap(),
@@ -362,7 +342,6 @@ async fn volume_and_mute_survive_a_restart() {
         .unwrap();
     }
 
-    // 重启后保持上次配置的音量与静音状态
     let reopened = Kugou::with_transport(
         mock,
         lyra_store::open_with_secrets(&path, Box::new(lyra_store::MemorySecrets::new())).unwrap(),
@@ -374,7 +353,6 @@ async fn volume_and_mute_survive_a_restart() {
     assert!(reopened.is_muted());
 }
 
-// 模拟无版权歌曲与可选重传版响应
 fn no_copyright_stubs(mock: &MockTransport, with_replacement: bool) {
     let mut data = vec![serde_json::json!({
         "hash": "f78de2e4", "name": "阴天", "singername": "汪苏泷、莫文蔚",
@@ -384,7 +362,6 @@ fn no_copyright_stubs(mock: &MockTransport, with_replacement: bool) {
         "relate_goods": [{"level": 2, "quality": "128", "privilege": 5, "status": 0}]
     })];
     if with_replacement {
-        // 模拟同名 UGC 重传条目（免费且时长相近）
         data.push(serde_json::json!({
             "hash": "313c11d5", "name": "阴天", "singername": "汪苏泷、莫文蔚", "privilege": 0,
             "relate_goods": [{"level": 2, "quality": "128", "privilege": 0, "status": 1,
@@ -436,7 +413,6 @@ async fn no_copyright_track_is_swapped_for_a_playable_reupload() {
     let url = app.song_url(&denied_song(), "128").await.unwrap();
     assert_eq!(url.ext, "ogg");
 
-    // 取址应使用换源后的新哈希
     let tracker = mock
         .requests()
         .into_iter()
@@ -511,18 +487,10 @@ async fn trial_only_tracks_expose_the_preview_clip_length() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// 回归：会话与登录态的一致性（设备注册不得复活已登出的账号）
-// ---------------------------------------------------------------------------
-
-/// 可控的传输实现：注册设备请求会被闸门拦住，直到测试放行
 struct GatedTransport {
     inner: Arc<MockTransport>,
-    /// 是否拦截注册设备请求
     block: Arc<AtomicBool>,
-    /// 请求是否已经到达闸门
     entered: Arc<AtomicBool>,
-    /// 是否放行
     release: Arc<AtomicBool>,
 }
 
@@ -539,7 +507,6 @@ impl Transport for GatedTransport {
     }
 }
 
-/// 构造带闸门的应用门面
 fn gated_app() -> (Kugou, Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) {
     let mock = Arc::new(MockTransport::new());
     mock.on_json(
@@ -562,7 +529,6 @@ fn gated_app() -> (Kugou, Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>) {
     (app, block, entered, release)
 }
 
-/// 设备注册只改设备字段，绝不整体写回会话（否则会复活已登出的账号）
 #[tokio::test]
 async fn patching_the_device_never_resurrects_a_logged_out_account() {
     let mock = Arc::new(MockTransport::new());
@@ -575,10 +541,8 @@ async fn patching_the_device_never_resurrects_a_logged_out_account() {
     }));
     assert!(api.session().is_logged_in());
 
-    // 模拟并发登出先落地
     api.set_account(None);
 
-    // 迟到的设备注册只能改设备字段
     api.update_device(|session| {
         session.device.dfid = "DFID-NEW".to_owned();
     });
@@ -587,20 +551,16 @@ async fn patching_the_device_never_resurrects_a_logged_out_account() {
     assert_eq!(api.session().dfid(), "DFID-NEW", "设备指纹必须更新成功");
 }
 
-/// 并发的设备注册与登出不得让内存会话与持久化登录态互相矛盾
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_device_registration_and_logout_keep_the_session_consistent() {
     let (app, block, entered, release) = gated_app();
-    // 先登录（此时闸门是放行的）
     app.login("13800138000", "123456").await.ok();
     assert!(app.is_logged_in(), "前置条件：应处于登录态");
 
-    // 拦住下一次设备注册
     block.store(true, Ordering::Release);
     let worker = app.clone();
     let register = tokio::spawn(async move { worker.register_device().await });
 
-    // 等待请求到达闸门
     for _ in 0..500 {
         if entered.load(Ordering::Acquire) {
             break;
@@ -609,12 +569,10 @@ async fn concurrent_device_registration_and_logout_keep_the_session_consistent()
     }
     assert!(entered.load(Ordering::Acquire), "设备注册请求应当到达闸门");
 
-    // 并发登出
     app.logout().await.unwrap();
     release.store(true, Ordering::Release);
     register.await.unwrap().unwrap();
 
-    // 内存会话与存储必须一致：要么都登录，要么都登出
     let stored = app.store().account().unwrap().is_some();
     assert_eq!(
         app.is_logged_in(),

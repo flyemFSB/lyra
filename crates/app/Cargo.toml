@@ -14,17 +14,14 @@ lyra-proto = { workspace = true }
 lyra-api   = { workspace = true, features = ["http"] }
 lyra-store = { workspace = true }
 lyra-audio = { workspace = true }
-serde_json   = { workspace = true }
 thiserror    = { workspace = true }
-tracing      = { workspace = true }
 tokio        = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 
 [dev-dependencies]
-tempfile = { workspace = true }
-# 实现自定义 Transport 需要 async_trait
+tempfile    = { workspace = true }
 async-trait = { workspace = true }
-# test-util 提供虚拟时钟，加速测试重试等待
-tokio = { version = "1", features = ["test-util"] }
+serde_json  = { workspace = true }
+tokio       = { version = "1", features = ["test-util"] }
 
 [lints]
 workspace = true

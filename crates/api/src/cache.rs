@@ -1,32 +1,21 @@
-//! 内存响应缓存：基于 TinyLFU 容量淘汰与分级 TTL 策略。
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use moka::sync::Cache;
 
-/// 缓存新鲜度策略
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Freshness {
-    /// 写操作或副作用请求（不缓存并追加时间戳扰动）
     SideEffect,
-    /// 指定存活时长的缓存策略
     Ttl(Duration),
-    /// 不缓存且不追加时间戳
     NoStore,
 }
 
 impl Freshness {
-    /// 推荐流（5 分钟）
     pub const FLOW: Self = Self::Ttl(Duration::from_secs(300));
-    /// 歌单详情（30 秒）
     pub const PLAYLIST: Self = Self::Ttl(Duration::from_secs(30));
-    /// 音频播放地址（60 秒）
     pub const SONG_URL: Self = Self::Ttl(Duration::from_secs(60));
-    /// 目录与电台分类（10 分钟）
     pub const CATALOG: Self = Self::Ttl(Duration::from_secs(600));
 
-    /// 获取当前策略的有效 TTL
     #[must_use]
     pub const fn ttl(self) -> Option<Duration> {
         match self {
@@ -42,14 +31,12 @@ struct Entry {
     body: Arc<Vec<u8>>,
 }
 
-/// 内存响应缓存
 #[derive(Debug, Clone)]
 pub struct TtlCache {
-    inner: Cache<String, Arc<Entry>>,
+    inner: Cache<String, Entry>,
 }
 
 impl TtlCache {
-    /// 创建指定容量上限的缓存实例
     #[must_use]
     pub fn new(max_capacity: u64) -> Self {
         Self {
@@ -57,7 +44,6 @@ impl TtlCache {
         }
     }
 
-    /// 获取未过期的缓存数据
     #[must_use]
     pub fn get(&self, key: &str) -> Option<Arc<Vec<u8>>> {
         let entry = self.inner.get(key)?;
@@ -65,23 +51,20 @@ impl TtlCache {
             self.inner.invalidate(key);
             return None;
         }
-        Some(entry.body.clone())
+        Some(entry.body)
     }
 
-    /// 写入缓存条目
     pub fn insert(&self, key: impl Into<String>, body: Arc<Vec<u8>>, ttl: Duration) {
         self.inner.insert(
             key.into(),
-            Arc::new(Entry {
+            Entry {
                 expires_at: Instant::now() + ttl,
                 body,
-            }),
+            },
         );
     }
 
-    /// 按键前缀批量失效缓存
     pub fn invalidate_prefix(&self, prefix: &str) {
-        // 先过滤再克隆：命中的键通常远少于全部键
         let keys: Vec<String> = self
             .inner
             .iter()
@@ -93,19 +76,16 @@ impl TtlCache {
         }
     }
 
-    /// 清空所有缓存条目
     pub fn clear(&self) {
         self.inner.invalidate_all();
         self.inner.run_pending_tasks();
     }
 
-    /// 获取当前有效条目数
     pub fn len(&self) -> u64 {
         self.inner.run_pending_tasks();
         self.inner.entry_count()
     }
 
-    /// 检查缓存是否为空
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

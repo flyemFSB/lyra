@@ -16,12 +16,10 @@ path = "src/main.rs"
 [dependencies]
 lyra-app   = { workspace = true }
 lyra-ui    = { workspace = true }
-tokio      = { version = "1", features = ["rt-multi-thread", "macros"] }
-tracing-subscriber = { workspace = true }
+tokio      = { version = "1", features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "3.0"
-

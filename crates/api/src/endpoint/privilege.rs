@@ -1,4 +1,4 @@
-//! 音质权益矩阵与会员领奖端点。
+use std::sync::Arc;
 
 use lyra_proto::consts::{APPID, CLIENTVER};
 use serde_json::Value;
@@ -10,7 +10,6 @@ use crate::error::{Code, Result};
 use crate::model::{QualityRight, Song, SongRights, VipStatus};
 use crate::spec::RequestSpec;
 
-/// 音质等级排序（从低到高）
 pub const QUALITY_ORDER: &[&str] = &[
     "128",
     "320",
@@ -23,7 +22,6 @@ pub const QUALITY_ORDER: &[&str] = &[
     "multitrack",
 ];
 
-/// 上游全量音质查询列表
 const UPSTREAM_QUALITIES: &[&str] = &[
     "128",
     "320",
@@ -36,20 +34,15 @@ const UPSTREAM_QUALITIES: &[&str] = &[
     "multitrack",
 ];
 
-/// 客户端默认请求的音质列表
 const DEFAULT_QUALITIES: &str = "128,320,flac,high,viper_tape,viper_clear,viper_atmos";
 
-/// 音质权益查询项
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RightRequest {
-    /// 音频 hash
     pub hash: String,
-    /// 专辑 ID
     pub album_id: i64,
 }
 
 impl RightRequest {
-    /// 从歌曲构建查询项
     #[must_use]
     pub fn from_song(song: &Song) -> Self {
         Self {
@@ -59,33 +52,21 @@ impl RightRequest {
     }
 }
 
-/// 音质枚举表示
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Quality {
-    /// 标准音质（128k，概念版免费听）
     Standard,
-    /// 高品音质（320k）
     High,
-    /// 无损音质（FLAC）
     Flac,
-    /// Hi-Res 高解析
     HiRes,
-    /// 超高清音质
     Super,
-    /// 蝰蛇母带音质
     ViperTape,
-    /// 蝰蛇超清音质
     ViperClear,
-    /// 蝰蛇全景声音质
     ViperAtmos,
-    /// 多轨音质
     Multitrack,
-    /// 未知音质
     Unknown,
 }
 
 impl Quality {
-    /// 解析音质枚举
     fn parse(text: &str) -> Self {
         match text {
             "128" => Self::Standard,
@@ -101,7 +82,6 @@ impl Quality {
         }
     }
 
-    /// 获取 relate_goods 候选等级标识
     fn level_candidates(self) -> &'static [i64] {
         match self {
             Self::Standard => &[1, 2],
@@ -109,12 +89,10 @@ impl Quality {
             Self::Flac => &[5],
             Self::HiRes => &[6],
             Self::Super => &[7],
-            // 蝰蛇系与多轨在上游按 quality 字段匹配
             Self::ViperTape | Self::ViperClear | Self::ViperAtmos | Self::Multitrack | Self::Unknown => &[],
         }
     }
 
-    /// 获取音质所需的 VIP 会员级别
     fn required_vip(self) -> &'static str {
         match self {
             Self::ViperTape | Self::ViperClear | Self::ViperAtmos => "suvip",
@@ -124,7 +102,6 @@ impl Quality {
         }
     }
 
-    /// 获取 OGG 变体参数前缀
     fn ogg_key_prefix(self) -> Option<&'static str> {
         match self {
             Self::Standard => Some("ogg_128_"),
@@ -141,13 +118,11 @@ impl Quality {
     }
 }
 
-/// 批量查询歌曲音质权益矩阵
 pub async fn privilege(api: &Api, items: &[RightRequest], qualities: Option<&str>) -> Result<Vec<SongRights>> {
     if items.is_empty() {
         return Err(crate::error::Error::Decode("缺少歌曲 hash".to_owned()));
     }
 
-    // 避免携带 album_audio_id 以获取标准音质 OGG 变体
     let resource: Vec<Value> = items
         .iter()
         .map(|item| {
@@ -160,15 +135,10 @@ pub async fn privilege(api: &Api, items: &[RightRequest], qualities: Option<&str
         })
         .collect();
 
-    let wanted: Vec<String> = match qualities {
-        // all 表示查询全部音质
-        Some("all") => UPSTREAM_QUALITIES.iter().map(|s| (*s).to_owned()).collect(),
-        Some(list) if !list.trim().is_empty() => list
-            .split(',')
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .collect(),
-        _ => DEFAULT_QUALITIES.split(',').map(str::to_owned).collect(),
+    let wanted: Vec<&str> = match qualities {
+        Some("all") => UPSTREAM_QUALITIES.to_vec(),
+        Some(list) if !list.trim().is_empty() => list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect(),
+        _ => DEFAULT_QUALITIES.split(',').collect(),
     };
 
     let body = serde_json::json!({
@@ -187,17 +157,20 @@ pub async fn privilege(api: &Api, items: &[RightRequest], qualities: Option<&str
         .header("x-router", "media.store.kugou.com")
         .header("Content-Type", "application/json");
 
-    let value = api.call(spec, Freshness::PLAYLIST).await?;
-    let data = value.get("data").and_then(Value::as_array).cloned().unwrap_or_default();
+    let value = api.call_shared(spec, Freshness::PLAYLIST).await?;
+    let data = value
+        .get("data")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let null = Value::Null;
 
-    // 一次性建立 hash → 权益条目的查找表：逐项扫描是 O(n²)，且每次比较都要分配字符串
-    let mut by_hash: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
-    for candidate in &data {
+    let mut by_hash: std::collections::HashMap<String, &Value> = std::collections::HashMap::new();
+    for candidate in data {
         let hash = codec::pick_str_cow(candidate, &["hash"]);
         if hash.is_empty() {
             continue;
         }
-        by_hash.entry(hash.to_lowercase()).or_insert_with(|| candidate.clone());
+        by_hash.entry(hash.to_lowercase()).or_insert(candidate);
     }
 
     Ok(items
@@ -205,50 +178,36 @@ pub async fn privilege(api: &Api, items: &[RightRequest], qualities: Option<&str
         .enumerate()
         .map(|(index, item)| {
             let hash = item.hash.to_lowercase();
-            // 依据 Hash 进行结果关联匹配
-            let entry = by_hash
-                .get(&hash)
-                .cloned()
-                .or_else(|| data.get(index).cloned())
-                .unwrap_or(Value::Null);
-            build_quality_vip(&hash, item.album_id, &entry, &wanted)
+            let entry = by_hash.get(&hash).copied().or_else(|| data.get(index)).unwrap_or(&null);
+            build_quality_vip(&hash, item.album_id, entry, &wanted)
         })
         .collect())
 }
 
-/// 查询单曲音质权益详情
 pub async fn privilege_for_song(api: &Api, song: &Song, qualities: Option<&str>) -> Result<SongRights> {
-    let mut rights = privilege(api, &[RightRequest::from_song(song)], qualities).await?;
-    Ok(rights.pop().unwrap_or_default())
+    let rights = privilege(api, &[RightRequest::from_song(song)], qualities).await?;
+    Ok(rights.into_iter().next().unwrap_or_default())
 }
 
-/// 组装音质权益判定结果
-fn build_quality_vip(hash: &str, _album_id: i64, resource: &Value, qualities: &[String]) -> SongRights {
-    let relate_goods = codec::find_array(resource, &["relate_goods", "relategoods"])
-        .cloned()
-        .unwrap_or_default();
+fn build_quality_vip(hash: &str, _album_id: i64, resource: &Value, qualities: &[&str]) -> SongRights {
+    let relate_goods = codec::find_array(resource, &["relate_goods", "relategoods"]).map_or(&[][..], Vec::as_slice);
 
-    // 概念版下架或无版权标记：资源级 privilege=5 或响应提示 Deny
-    // 注意：不能依 status=0 判定，VIP 音源条目的 status 亦为 0
     let denied_resource = codec::pick_i64(resource, &["privilege"]) == 5
         || codec::pick_str_cow(resource, &["_msg"]).to_lowercase().contains("deny");
 
     let list: Vec<QualityRight> = qualities
         .iter()
-        .map(|quality| {
-            let relate = pick_relate(&relate_goods, quality);
+        .map(|&quality| {
+            let parsed = Quality::parse(quality);
+            let relate = pick_relate(relate_goods, quality);
             let exists = relate.is_some();
-            // 上游 privilege：0 免费，5 无版权/下架，8/10 付费或会员
             let privilege = relate.map_or(-1, |item| codec::pick_i64(item, &["privilege"]));
             let need_vip = exists && privilege != 0;
             let status = relate.map_or(0, |item| codec::pick_i64(item, &["status"]));
-            // 下架或无版权音源无法通过免费听权益获取
             let no_copyright = exists && denied_resource;
-            // 概念版 128 标准音质支持免费畅听（无版权除外）
             let free_listen = quality == "128" && need_vip && !no_copyright;
             let obtainable = exists && !no_copyright && (free_listen || (!need_vip && status != 0));
-            // 标准音质优先选用概念版专享 OGG 变体
-            let (ogg_hash, ogg_size) = ogg_of(Quality::parse(quality), resource);
+            let (ogg_hash, ogg_size) = ogg_of(parsed, resource);
             let size = if exists {
                 if ogg_size > 0 {
                     ogg_size
@@ -270,11 +229,11 @@ fn build_quality_vip(hash: &str, _album_id: i64, resource: &Value, qualities: &[
                     codec::pick_str_cow(item, &["hash"]).to_lowercase()
                 })
             } else {
-                ogg_hash.clone()
+                ogg_hash
             };
 
             QualityRight {
-                quality: quality.clone(),
+                quality: quality.to_owned(),
                 exists,
                 level: relate.map_or(0, |item| codec::pick_i64(item, &["level"])),
                 bitrate: if exists {
@@ -294,7 +253,7 @@ fn build_quality_vip(hash: &str, _album_id: i64, resource: &Value, qualities: &[
                 obtainable,
                 free_listen,
                 require_vip_type: if exists && !obtainable && need_vip && !no_copyright {
-                    Quality::parse(quality).required_vip().to_owned()
+                    parsed.required_vip().to_owned()
                 } else {
                     String::new()
                 },
@@ -319,7 +278,6 @@ fn build_quality_vip(hash: &str, _album_id: i64, resource: &Value, qualities: &[
         .collect();
     let missing_qualities: Vec<String> = list.iter().filter(|q| !q.exists).map(|q| q.quality.clone()).collect();
     let free_song = !list.is_empty() && list.iter().all(|q| !q.need_vip);
-    // 按层级与音质优先级选取最优可用音质
     let best_free_quality = list
         .iter()
         .filter(|q| q.obtainable)
@@ -346,22 +304,20 @@ fn order_index(quality: &str) -> usize {
     QUALITY_ORDER.iter().position(|q| *q == quality).unwrap_or(usize::MAX)
 }
 
-/// 在商品关联表中查找指定音质条目
 fn pick_relate<'a>(relate_goods: &'a [Value], quality: &str) -> Option<&'a Value> {
     for level in Quality::parse(quality).level_candidates() {
-        let hit = relate_goods
-            .iter()
-            .find(|item| codec::pick_i64(item, &["level"]) == *level && codec::pick_str(item, &["quality"]) == quality);
+        let hit = relate_goods.iter().find(|item| {
+            codec::pick_i64(item, &["level"]) == *level && codec::pick_str_cow(item, &["quality"]).as_ref() == quality
+        });
         if let Some(hit) = hit {
             return Some(hit);
         }
     }
     relate_goods
         .iter()
-        .find(|item| codec::pick_str(item, &["quality"]) == quality)
+        .find(|item| codec::pick_str_cow(item, &["quality"]).as_ref() == quality)
 }
 
-/// 提取 128/320 音质的 OGG 变体哈希与文件大小
 fn ogg_of(quality: Quality, resource: &Value) -> (String, u64) {
     let Some(prefix) = quality.ogg_key_prefix() else {
         return (String::new(), 0);
@@ -375,50 +331,36 @@ fn ogg_of(quality: Quality, resource: &Value) -> (String, u64) {
     (hash, u64::try_from(size).unwrap_or(0))
 }
 
-/// 查询当前账号的会员状态
 pub async fn vip_status(api: &Api) -> Result<VipStatus> {
     let spec = RequestSpec::get("/v1/get_union_vip")
         .base(crate::spec::VIP_BASE)
         .param("busi_type", "concept");
-    let value = api.call(spec, Freshness::NoStore).await?;
+    let value = api.call_shared(spec, Freshness::NoStore).await?;
     Ok(VipStatus::from_value(&value))
 }
 
-/// 每日畅听 VIP 领取结果
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VipClaim {
-    /// 今日是否已领取（上游 297002，按幂等成功处理）
     pub already_claimed: bool,
-    /// 到账时长（小时，对应上游 recharge_hours）
     pub recharge_hours: u64,
-    /// 原始响应数据
     pub raw: Value,
 }
 
-/// 领取每日畅听 VIP（自然日内有效，有效期至当天 23:59:59）
-///
-/// 酷狗概念版（Youth/Lite）采用双阶段听歌激励：
-/// 1. 尝试升级/领取激励端点 (`/youth/v1/listen_song/upgrade_vip_reward`)；
-/// 2. 若上游返回非幂等错误（如 297000 未达条件），回退尝试基础领取端点 (`/youth/v1/recharge/receive_vip_listen_song`)。
-/// 3. 若任一端点成功或返回 297002（今日已领），均按幂等成功处理。
 pub async fn claim_daily_vip(api: &Api) -> Result<VipClaim> {
     let session = api.session();
     crate::spec::ensure_logged_in(&session)?;
 
-    let is_already_claimed = |err: &crate::error::Error| {
-        err.code() == Some(Code::AlreadyClaimed) || err.code() == Some(Code::Other(297_002))
-    };
+    let is_already_claimed = |err: &crate::error::Error| err.code() == Some(Code::AlreadyClaimed);
 
-    // 1. 优先尝试升级激励端点
     let upgrade_spec = RequestSpec::post("/youth/v1/listen_song/upgrade_vip_reward")
         .param("kugouid", session.userid())
         .param("ad_type", 1);
 
-    match api.call_auth(upgrade_spec).await {
+    match api.call_auth_shared(upgrade_spec).await {
         Ok(value) => Ok(VipClaim {
             already_claimed: false,
             recharge_hours: codec::pick_u64_paths(&value, &[&["data", "recharge_hours"][..], &["recharge_hours"][..]]),
-            raw: value,
+            raw: Arc::unwrap_or_clone(value),
         }),
         Err(error) if is_already_claimed(&error) => Ok(VipClaim {
             already_claimed: true,
@@ -426,19 +368,18 @@ pub async fn claim_daily_vip(api: &Api) -> Result<VipClaim> {
             raw: Value::Null,
         }),
         Err(first_error) => {
-            // 2. 若升级端点未达条件（如 297000）或失败，回退尝试基础听歌激励端点
             let receive_spec = RequestSpec::post("/youth/v1/recharge/receive_vip_listen_song")
                 .param("kugouid", session.userid())
                 .param("ad_type", 1);
 
-            match api.call_auth(receive_spec).await {
+            match api.call_auth_shared(receive_spec).await {
                 Ok(value) => Ok(VipClaim {
                     already_claimed: false,
                     recharge_hours: codec::pick_u64_paths(
                         &value,
                         &[&["data", "recharge_hours"][..], &["recharge_hours"][..]],
                     ),
-                    raw: value,
+                    raw: Arc::unwrap_or_clone(value),
                 }),
                 Err(error) if is_already_claimed(&error) => Ok(VipClaim {
                     already_claimed: true,
@@ -466,7 +407,6 @@ mod tests {
             "hash": "abc", "name": "夜曲", "singername": "周杰伦", "albumname": "十一月的萧邦", "album_id": 1234,
             "trans_param": {"ogg_128_hash": "OGG128", "ogg_128_filesize": 3_000_000,
                             "ogg_320_hash": "OGG320", "ogg_320_filesize": 8_000_000},
-            // 128 音质 level=1 为付费条目，触发概念版免费听权益
             "relate_goods": [
                 {"level": 1, "quality": "128", "privilege": 10, "status": 1, "info": {"filesize": 2_000_000, "bitrate": 128}},
                 {"level": 2, "quality": "128", "privilege": 0, "status": 1, "info": {"extname": "mp3", "bitrate": 128}},
@@ -477,7 +417,6 @@ mod tests {
         }]})
     }
 
-    // 模拟上游无版权/下架音源响应
     fn no_copyright_response() -> serde_json::Value {
         serde_json::json!({"status": 1, "data": [{
             "hash": "ABC", "name": "阴天", "singername": "汪苏泷", "privilege": 5, "status": 0,
@@ -520,7 +459,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_resource_level_deny_message_also_means_no_copyright() {
-        // 上游响应包含 Deny 时同样视为无版权
         let mut response = no_copyright_response();
         response["data"][0]["privilege"] = serde_json::json!(10);
         let mock = Arc::new(MockTransport::new());
@@ -542,7 +480,6 @@ mod tests {
 
     #[tokio::test]
     async fn vip_resources_keep_their_free_standard_quality() {
-        // VIP 音源的 relate_goods.status 正常为 0，不能误判为无版权
         let mut response = rights_response();
         for entry in response["data"][0]["relate_goods"].as_array_mut().unwrap() {
             entry["status"] = serde_json::json!(0);
@@ -585,7 +522,6 @@ mod tests {
         assert_eq!(rights.name, "夜曲");
         assert!(!rights.free_song, "存在付费音质");
 
-        // 128 音质优先选取 OGG 变体
         let q128 = rights.quality("128").unwrap();
         assert!(q128.exists);
         assert!(q128.free_listen, "128 需会员时概念版免费听");
@@ -594,19 +530,16 @@ mod tests {
         assert_eq!(q128.hash, "OGG128");
         assert_eq!(q128.size, 3_000_000);
 
-        // 320 音质需要普通 VIP
         let q320 = rights.quality("320").unwrap();
         assert!(q320.need_vip);
         assert!(!q320.obtainable);
         assert_eq!(q320.require_vip_type, "concept");
 
-        // 无损音质取关联条目哈希
         let flac = rights.quality("flac").unwrap();
         assert_eq!(flac.hash, "flachash");
         assert_eq!(flac.level, 5);
         assert_eq!(flac.size, 40_000_000);
 
-        // 全景声音质需要超级 VIP
         let atmos = rights.quality("viper_atmos").unwrap();
         assert!(atmos.exists);
         assert_eq!(atmos.require_vip_type, "suvip");
@@ -642,7 +575,6 @@ mod tests {
         .await
         .unwrap();
         assert!(rights.free_song);
-        // 均免费时优先选取高规格音质
         assert_eq!(rights.best_free_quality, "flac");
         assert_eq!(rights.qualities.len(), 2, "只返回请求的音质");
         assert!(rights.missing_qualities.is_empty());
@@ -669,7 +601,6 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(rights[0].missing_qualities, vec!["flac".to_owned(), "high".to_owned()]);
-        // 未匹配音质标记为不存在
         let flac = rights[0].quality("flac").expect("请求过的音质应有条目");
         assert!(!flac.exists);
         assert_eq!(flac.privilege, -1);
@@ -696,7 +627,6 @@ mod tests {
         .unwrap();
         assert_eq!(rights[0].qualities.len(), UPSTREAM_QUALITIES.len());
 
-        // 验证请求体未携带 album_audio_id
         let body: Value = serde_json::from_slice(mock.last_request().unwrap().body.as_deref().unwrap()).unwrap();
         assert_eq!(body["resource"][0]["type"], "audio");
         assert!(body["resource"][0].get("album_audio_id").is_none());
@@ -741,7 +671,6 @@ mod tests {
             request.query.iter().find(|(k, _)| k == "kugouid").unwrap().1,
             "2043841403"
         );
-        // 账号写操作不应携带时间扰动参数
         assert!(
             !request.query.iter().any(|(k, _)| k == "_lyra_t"),
             "{:?}",

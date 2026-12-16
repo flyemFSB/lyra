@@ -1,5 +1,3 @@
-//! 音频播放地址获取端点。
-
 use lyra_proto::consts::{P_PAGE_ID, PAGE_ID, PID};
 use lyra_proto::random_string;
 use serde_json::Value;
@@ -11,21 +9,14 @@ use crate::error::{Error, Result};
 use crate::model::SongUrl;
 use crate::spec::RequestSpec;
 
-/// 上游无版权状态码（status=3）
 const STATUS_NO_COPYRIGHT: i64 = 3;
 
-/// 音频获取模式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
-    /// 完整音轨
     Full,
-    /// 试听片段（IsFreePart=1）
     Preview,
 }
 
-/// 获取指定歌曲与音质的播放地址
-///
-/// 仅授权试听时自动回退提取试听片段并记录 preview_ms。
 pub async fn song_url(
     api: &Api,
     hash: &str,
@@ -35,7 +26,7 @@ pub async fn song_url(
     auth: &str,
 ) -> Result<SongUrl> {
     let value = api
-        .call(
+        .call_shared(
             spec(api, hash, album_id, album_audio_id, quality, auth, Part::Full),
             Freshness::SONG_URL,
         )
@@ -46,14 +37,12 @@ pub async fn song_url(
 
     let preview_ms = preview_end_ms(&value);
     if preview_ms > 0 {
-        // 降级请求试听片段
         let retry = spec(api, hash, album_id, album_audio_id, quality, auth, Part::Preview);
-        if let Ok(preview_value) = api.call(retry, Freshness::SONG_URL).await
+        if let Ok(preview_value) = api.call_shared(retry, Freshness::SONG_URL).await
             && let Some(mut url) = SongUrl::from_value(&preview_value)
         {
             url.preview_ms = preview_ms;
             url.duration_ms = preview_ms;
-            // 替换为试听片段独立哈希
             let clip = clip_hash(&preview_value);
             if !clip.is_empty() {
                 url.hash = clip;
@@ -65,7 +54,6 @@ pub async fn song_url(
     Err(classify(&value))
 }
 
-/// 构造播放地址获取请求规格
 fn spec(
     api: &Api,
     hash: &str,
@@ -111,22 +99,18 @@ fn spec(
 
     match part {
         Part::Full => spec,
-        // 试听片段模式设置 IsFreePart=1
         Part::Preview => spec.param("IsFreePart", 1),
     }
 }
 
-/// 提取试听片段结束时间戳（毫秒）
 fn preview_end_ms(value: &Value) -> u64 {
     codec::pick_u64_paths(value, &[&["hash_offset", "end_ms"], &["hashOffset", "endMs"]])
 }
 
-/// 提取试听片段独立哈希
 fn clip_hash(value: &Value) -> String {
     codec::pick_str_paths(value, &[&["hash_offset", "clip_hash"], &["hashOffset", "clipHash"]]).to_lowercase()
 }
 
-/// 分析上游拒绝原因并归类错误
 fn classify(value: &Value) -> Error {
     let status = codec::pick_i64(value, &["status"]);
     let fail_process = codec::pick(value, &["fail_process"])
@@ -287,7 +271,6 @@ mod tests {
         let api = api_with_dfid(mock.clone(), "-");
         song_url(&api, "ABC", 0, 0, "flac", "").await.unwrap();
         song_url(&api, "ABC", 0, 0, "flac", "").await.unwrap();
-        // 未注册设备因 dfid 随机化将绕过缓存。
         assert_eq!(mock.count(), 2);
         let requests = mock.requests();
         let first = requests[0].query.iter().find(|(k, _)| k == "dfid").unwrap().1.clone();

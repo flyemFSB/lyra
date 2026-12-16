@@ -1,5 +1,3 @@
-//! 播放结束事件回归测试：验证曲目自然播完触发 Event::Ended。
-
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
@@ -8,7 +6,6 @@ use std::time::{Duration, Instant};
 
 use lyra_audio::{Engine, Event, FetchResult, Fetcher, ReadSeek, State, TrackRef, spawn};
 
-/// 本地文件抓取器
 struct FileFetcher(PathBuf);
 
 impl Fetcher for FileFetcher {
@@ -17,7 +14,6 @@ impl Fetcher for FileFetcher {
     }
 }
 
-/// 生成测试正弦波 WAV 文件
 fn write_sine_wav(path: &Path, seconds: u32) {
     let spec = hound::WavSpec {
         channels: 1,
@@ -33,7 +29,6 @@ fn write_sine_wav(path: &Path, seconds: u32) {
     writer.finalize().unwrap();
 }
 
-/// 创建收集事件的测试引擎
 fn engine_with_events(path: &Path, events: Arc<Mutex<Vec<Event>>>) -> Option<Engine> {
     spawn(
         Arc::new(FileFetcher(path.to_path_buf())),

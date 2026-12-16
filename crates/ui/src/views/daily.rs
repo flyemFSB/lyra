@@ -1,39 +1,37 @@
-//! 每日推荐视图，包含问候卡片、分类专辑与推荐曲目列表。
-
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Icon, Sizable as _, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
+use gpui_kit::component::{Icon, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
 use gpui_kit::*;
 use lyra_api::model::Song;
 
 use crate::bridge::{Backend, Msg};
 use crate::shell::AppShell;
 use crate::theme::{
-    ACCENT_GREEN, ACCENT_GREEN_HOVER, ACCENT_GREEN_LIGHT, CARD_BG, TEXT_MUTED, TEXT_PRIMARY, badge,
-    friendly_error_message, hex_rgb, notice_with_icon, row_sizes, title,
+    APPLE_RED, APPLE_RED_BG, APPLE_RED_BORDER, GLASS_ACTIVE_BG, GLASS_BG, GLASS_BG_HOVER, GLASS_BG_SUBTLE,
+    GLASS_BORDER, GLASS_BORDER_STRONG, ON_PRIMARY, PRIMARY, PRIMARY_HOVER, TEXT_MUTED, TEXT_ON_SURFACE, TEXT_PRIMARY,
+    badge, friendly_error_message, ghost_pill_button, notice_with_icon, row_sizes, title,
 };
 use crate::views::player::PlayerModel;
-use crate::views::tracks::{RowContext, TrackRow, build_rows, current_play_state, song_row};
+use crate::views::tracks::{
+    RowContext, SelectCallback, TrackRow, build_rows, current_play_state, player_state_dirty, song_row,
+};
 
-/// 每日推荐视图
 pub(crate) struct DailyView {
     backend: Backend,
     shell: WeakEntity<AppShell>,
     player: Entity<PlayerModel>,
     songs: Arc<Vec<Song>>,
-    /// 预格式化的曲目展示模型
     rows: Arc<Vec<TrackRow>>,
     sizes: Rc<Vec<Size<Pixels>>>,
     scroll_handle: VirtualListScrollHandle,
     focus_handle: FocusHandle,
-    /// 选中的曲目索引（键盘导航/单击选中）
     pub(crate) selected_index: Option<usize>,
-    /// 上一次观察到的播放曲目哈希（用于清除过期选中态）
-    last_current: Option<String>,
+    last_hash: Option<String>,
+    last_playing: bool,
+    last_rev: u64,
     loading: bool,
     loaded: bool,
     error: Option<SharedString>,
@@ -41,7 +39,6 @@ pub(crate) struct DailyView {
 }
 
 impl DailyView {
-    /// 创建每日推荐视图并订阅播放器状态
     pub(crate) fn new(
         backend: Backend,
         shell: WeakEntity<AppShell>,
@@ -49,11 +46,15 @@ impl DailyView {
         cx: &mut Context<Self>,
     ) -> Self {
         let sub = cx.observe(&player, |this, player, cx| {
-            // 切歌后旧的灰色选中态必须清掉，否则上一首会同时留着灰底，
-            // 让人误以为两首同时在播。
-            let current = player.read(cx).current_hash().map(str::to_owned);
-            if current != this.last_current {
-                this.last_current = current;
+            let Some(hash_changed) = player_state_dirty(
+                player.read(cx),
+                &mut this.last_hash,
+                &mut this.last_playing,
+                &mut this.last_rev,
+            ) else {
+                return;
+            };
+            if hash_changed {
                 this.selected_index = None;
             }
             cx.notify();
@@ -68,7 +69,9 @@ impl DailyView {
             scroll_handle: VirtualListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
             selected_index: None,
-            last_current: None,
+            last_hash: None,
+            last_playing: false,
+            last_rev: 0,
             loading: false,
             loaded: false,
             error: None,
@@ -76,33 +79,30 @@ impl DailyView {
         }
     }
 
-    /// 重置视图状态
     pub(crate) fn reset(&mut self, cx: &mut Context<Self>) {
         self.songs = Arc::new(Vec::new());
         self.rows = Arc::new(Vec::new());
         self.sizes = row_sizes(0);
         self.scroll_handle = VirtualListScrollHandle::new();
         self.selected_index = None;
-        self.last_current = None;
+        self.last_hash = None;
+        self.last_playing = false;
+        self.last_rev = 0;
         self.loading = false;
         self.loaded = false;
         self.error = None;
         cx.notify();
     }
 
-    /// 确保推荐数据已加载
     pub(crate) fn ensure(&mut self, cx: &mut Context<Self>) {
         if !self.loaded && !self.loading {
             self.reload(cx);
         }
     }
 
-    /// 重新拉取每日推荐歌曲
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
         self.error = None;
-        // 换一批后列表内容完全不同：滚动位置必须归零，
-        // 否则会停在新一批歌曲的中间。
         self.scroll_handle = VirtualListScrollHandle::new();
         cx.notify();
         let app = self.backend.app();
@@ -110,7 +110,6 @@ impl DailyView {
             .spawn(async move { Msg::Daily(app.daily().await.map_err(|error| error.to_string())) });
     }
 
-    /// 处理每日推荐响应结果
     pub(crate) fn on_daily(&mut self, result: Result<Vec<Song>, String>, cx: &mut Context<Self>) {
         self.loading = false;
         match result {
@@ -120,11 +119,9 @@ impl DailyView {
                 self.sizes = row_sizes(self.songs.len());
                 self.loaded = true;
                 self.error = None;
-                let songs_for_quality = (*self.songs).clone();
-                crate::views::tracks::request_qualities(&self.player, &self.backend, &songs_for_quality, cx);
+                crate::views::tracks::request_qualities(&self.player, &self.backend, &self.songs, cx);
             }
             Err(error) => {
-                tracing::warn!(%error, "获取每日推荐失败");
                 self.error = Some(friendly_error_message(&error).into());
             }
         }
@@ -138,20 +135,18 @@ impl Render for DailyView {
         let shell_daily = self.shell.clone();
         let songs_daily = self.songs.clone();
 
-        // 卡片 1：红心漫游（私人 FM 随心畅听）
         let card_radio = v_flex()
             .id("personal_fm_card")
             .role(Role::Button)
             .cursor_pointer()
             .flex_1()
-            .min_w(px(130.0))
-            .p_3()
+            .min_w(px(140.0))
+            .p_4()
             .rounded(px(14.0))
-            .bg(hex_rgb(0xfff1f2))
+            .bg(GLASS_BG_SUBTLE)
             .border_1()
-            .border_color(hex_rgb(0xfecdd3))
-            .shadow_xs()
-            .hover(|s| s.bg(hex_rgb(0xfee2e2)).shadow_sm())
+            .border_color(GLASS_BORDER)
+            .hover(|s| s.bg(GLASS_BG_HOVER).border_color(GLASS_BORDER_STRONG))
             .on_click(move |_event, _window, cx| {
                 shell_fm.update(cx, AppShell::start_personal_fm).ok();
             })
@@ -165,30 +160,32 @@ impl Render for DailyView {
                             .w(px(40.0))
                             .h(px(40.0))
                             .rounded_full()
-                            .bg(hex_rgb(0xffe4e6))
+                            .bg(APPLE_RED_BG)
+                            .border_1()
+                            .border_color(APPLE_RED_BORDER)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Icon::new(IconName::Heart).size(px(22.0)).text_color(hex_rgb(0xef4444))),
+                            .child(Icon::new(IconName::Heart).size(px(19.0)).text_color(APPLE_RED)),
                     )
                     .child(
                         div()
-                            .w(px(28.0))
-                            .h(px(28.0))
+                            .w(px(32.0))
+                            .h(px(32.0))
                             .rounded_full()
-                            .bg(ACCENT_GREEN)
-                            .hover(|s| s.bg(ACCENT_GREEN_HOVER))
-                            .shadow_xs()
+                            .bg(PRIMARY)
+                            .hover(|s| s.bg(PRIMARY_HOVER))
+                            .shadow_sm()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Icon::new(IconName::Play).size(px(13.0)).text_color(CARD_BG)),
+                            .child(Icon::new(IconName::Play).size(px(14.0)).text_color(ON_PRIMARY)),
                     ),
             )
             .child(
                 v_flex()
-                    .mt_3()
-                    .gap(px(2.0))
+                    .mt_3p5()
+                    .gap(px(3.0))
                     .child(
                         div()
                             .text_sm()
@@ -199,20 +196,18 @@ impl Render for DailyView {
                     .child(div().text_xs().text_color(TEXT_MUTED).child("私人电台 · 随心畅听")),
             );
 
-        // 卡片 2：每日 30 首（今日专属定制）
         let card_daily = v_flex()
             .id("daily_30_card")
             .role(Role::Button)
             .cursor_pointer()
             .flex_1()
-            .min_w(px(130.0))
-            .p_3()
+            .min_w(px(140.0))
+            .p_4()
             .rounded(px(14.0))
-            .bg(hex_rgb(0xecfdf5))
+            .bg(GLASS_BG_SUBTLE)
             .border_1()
-            .border_color(hex_rgb(0xa7f3d0))
-            .shadow_xs()
-            .hover(|s| s.bg(hex_rgb(0xd1fae5)).shadow_sm())
+            .border_color(GLASS_BORDER)
+            .hover(|s| s.bg(GLASS_BG_HOVER).border_color(GLASS_BORDER_STRONG))
             .on_click(move |_event, _window, cx| {
                 if !songs_daily.is_empty() {
                     shell_daily
@@ -230,30 +225,32 @@ impl Render for DailyView {
                             .w(px(40.0))
                             .h(px(40.0))
                             .rounded_full()
-                            .bg(hex_rgb(0xd1fae5))
+                            .bg(GLASS_BG)
+                            .border_1()
+                            .border_color(GLASS_BORDER)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Icon::new(IconName::Sparkles).size(px(22.0)).text_color(ACCENT_GREEN)),
+                            .child(Icon::new(IconName::Sparkles).size(px(19.0)).text_color(TEXT_PRIMARY)),
                     )
                     .child(
                         div()
-                            .w(px(28.0))
-                            .h(px(28.0))
+                            .w(px(32.0))
+                            .h(px(32.0))
                             .rounded_full()
-                            .bg(ACCENT_GREEN)
-                            .hover(|s| s.bg(ACCENT_GREEN_HOVER))
-                            .shadow_xs()
+                            .bg(PRIMARY)
+                            .hover(|s| s.bg(PRIMARY_HOVER))
+                            .shadow_sm()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Icon::new(IconName::Play).size(px(13.0)).text_color(CARD_BG)),
+                            .child(Icon::new(IconName::Play).size(px(14.0)).text_color(ON_PRIMARY)),
                     ),
             )
             .child(
                 v_flex()
-                    .mt_3()
-                    .gap(px(2.0))
+                    .mt_3p5()
+                    .gap(px(3.0))
                     .child(
                         div()
                             .text_sm()
@@ -264,46 +261,32 @@ impl Render for DailyView {
                     .child(div().text_xs().text_color(TEXT_MUTED).child("专属精选 · 每日更新")),
             );
 
-        // 顶层只保留两个入口：红心漫游（私人电台）与今日推荐（每日 30 首）
-        let top_section = v_flex()
+        let top_section = h_flex()
             .w_full()
-            .px_4()
+            .px_5()
             .pt_4()
             .pb_1()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(TEXT_MUTED)
-                    .child("私人漫游与今日推荐"),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(12.0))
-                    .items_center()
-                    .child(card_radio)
-                    .child(card_daily),
-            );
+            .gap(px(16.0))
+            .items_center()
+            .child(card_radio)
+            .child(card_daily);
 
-        // 歌曲列表标题栏
         let mut list_header = h_flex()
             .w_full()
-            .px_4()
-            .pt_3()
+            .px_5()
+            .pt_4()
             .pb_2()
             .items_center()
             .justify_between()
             .child(
                 h_flex()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .items_center()
                     .child(title("今日推荐"))
                     .child(badge(
                         format!("{} 首", self.songs.len()),
-                        ACCENT_GREEN_LIGHT,
-                        ACCENT_GREEN_HOVER,
+                        GLASS_ACTIVE_BG,
+                        TEXT_ON_SURFACE,
                     )),
             );
 
@@ -311,17 +294,13 @@ impl Render for DailyView {
             let songs = self.songs.clone();
             let shell = self.shell.clone();
             list_header = list_header.child(
-                Button::new("play_all")
-                    .secondary()
-                    .small()
-                    .icon(IconName::Play)
-                    .label("全部播放")
-                    .tooltip("播放今日全部推荐")
-                    .on_click(move |_event, _window, cx| {
+                ghost_pill_button("play_all", Some(IconName::Play), "全部播放", false).on_click(
+                    move |_event, _window, cx| {
                         shell
                             .update(cx, |shell, cx| shell.play_queue(songs.clone(), 0, cx))
                             .ok();
-                    }),
+                    },
+                ),
             );
         }
 
@@ -334,7 +313,13 @@ impl Render for DailyView {
         } else {
             let this = cx.entity();
             let sizes = self.sizes.clone();
-            let this_for_select = this.clone();
+            let selected_entity = this.clone();
+            let on_select: SelectCallback = Rc::new(move |selected_idx: usize, _window: &mut Window, cx: &mut App| {
+                selected_entity.update(cx, |daily, cx| {
+                    daily.selected_index = Some(selected_idx);
+                    cx.notify();
+                });
+            });
             let qualities = self.player.read(cx).qualities.clone();
             v_virtual_list(
                 this,
@@ -342,15 +327,7 @@ impl Render for DailyView {
                 sizes,
                 move |view, range, _window, cx| {
                     let app: &App = cx;
-                    // 播放器状态整批读取一次，避免每行都做一次实体读取
                     let (cur_hash, is_playing) = current_play_state(&view.player, app);
-                    let sel_entity = this_for_select.clone();
-                    let on_select = std::rc::Rc::new(move |selected_idx: usize, _window: &mut Window, cx: &mut App| {
-                        sel_entity.update(cx, |daily, cx| {
-                            daily.selected_index = Some(selected_idx);
-                            cx.notify();
-                        });
-                    });
                     range
                         .map(|index| {
                             song_row(

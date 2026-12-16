@@ -1,5 +1,3 @@
-# 本机默认工具链即 1.99.0（stable）。此处不写死版本号，避免 rustup 额外下载一份
-# 同版本工具链；CI 直接使用 stable。
 [toolchain]
 channel    = "stable"
 components = ["rustfmt", "clippy"]

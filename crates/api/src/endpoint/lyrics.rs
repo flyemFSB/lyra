@@ -1,5 +1,3 @@
-//! 歌词检索与解析端点。
-
 use lyra_proto::krc_decode_base64;
 
 use crate::client::Api;
@@ -9,18 +7,13 @@ use crate::model::{LyricLine, Song};
 use crate::spec::LYRICS_BASE;
 use crate::spec::RequestSpec;
 
-/// 歌词候选引用凭据
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LyricRef {
-    /// 歌词 ID
     pub id: String,
-    /// 访问密钥（accesskey）
     pub accesskey: String,
 }
 
-/// 第一阶段：搜索歌曲匹配的歌词候选
 pub async fn search_lyric(api: &Api, hash: &str, duration_ms: u64, album_audio_id: &str) -> Result<LyricRef> {
-    // 歌词搜索使用独立签名参数集
     let spec = RequestSpec::get("/v1/search")
         .base(LYRICS_BASE)
         .clear_default_params()
@@ -33,13 +26,11 @@ pub async fn search_lyric(api: &Api, hash: &str, duration_ms: u64, album_audio_i
         .param("lrctxt", 1)
         .param("man", "no");
 
-    let value = api.call(spec, crate::cache::Freshness::CATALOG).await?;
-    let candidates = codec::find_array(&value, &["candidates", "candidate", "list"])
-        .cloned()
-        .unwrap_or_default();
-    let first = candidates
-        .iter()
-        .find(|item| !codec::pick_str(item, &["id"]).is_empty())
+    let value = api.call_shared(spec, crate::cache::Freshness::CATALOG).await?;
+    let first = codec::find_array(&value, &["candidates", "candidate", "list"])
+        .into_iter()
+        .flatten()
+        .find(|item| !codec::pick_str_cow(item, &["id"]).is_empty())
         .ok_or_else(|| Error::Decode("歌词搜索没有候选结果".to_owned()))?;
     Ok(LyricRef {
         id: codec::pick_str(first, &["id"]),
@@ -47,7 +38,6 @@ pub async fn search_lyric(api: &Api, hash: &str, duration_ms: u64, album_audio_i
     })
 }
 
-/// 第二阶段：下载并解密指定歌词内容
 pub async fn download_lyric(api: &Api, reference: &LyricRef, fmt: &str) -> Result<String> {
     let spec = RequestSpec::get("/download")
         .base(LYRICS_BASE)
@@ -58,7 +48,7 @@ pub async fn download_lyric(api: &Api, reference: &LyricRef, fmt: &str) -> Resul
         .param("fmt", if fmt.is_empty() { "krc" } else { fmt })
         .param("charset", "utf8");
 
-    let value = api.call(spec, crate::cache::Freshness::CATALOG).await?;
+    let value = api.call_shared(spec, crate::cache::Freshness::CATALOG).await?;
     let content = codec::pick_str(&value, &["content"]);
     if content.is_empty() {
         return Err(Error::Decode("歌词响应没有 content".to_owned()));
@@ -70,31 +60,26 @@ pub async fn download_lyric(api: &Api, reference: &LyricRef, fmt: &str) -> Resul
     krc_decode_base64(&content).map_err(Error::from)
 }
 
-/// 获取并解析指定歌曲的结构化歌词
 pub async fn lyric_for_song(api: &Api, song: &Song) -> Result<Vec<LyricLine>> {
     let reference = search_lyric(api, &song.hash, song.duration_ms, &song.album_audio_id).await?;
     let text = download_lyric(api, &reference, "krc").await?;
     Ok(parse_lyrics(&text))
 }
 
-/// 解析 LRC 与 KRC 歌词文本为时间序列列表
 #[must_use]
 pub fn parse_lyrics(text: &str) -> Vec<LyricLine> {
     let mut lines = Vec::new();
     for raw in text.lines() {
         let mut body = raw.trim();
         let mut stamps: Vec<u64> = Vec::new();
-        // 单行多时间戳展开为独立歌词行
         while let Some(tail) = body.strip_prefix('[') {
             let Some((head, after)) = tail.split_once(']') else {
                 break;
             };
-            // 跳过元数据标签
             if head.chars().take(2).any(|c| c.is_ascii_alphabetic()) {
                 stamps.clear();
                 break;
             }
-            // 解析 KRC 标签
             let is_krc = head.contains(',');
             let time_ms = if is_krc {
                 head.split(',')
@@ -124,7 +109,6 @@ pub fn parse_lyrics(text: &str) -> Vec<LyricLine> {
     lines
 }
 
-/// 解析 LRC 时间标签为毫秒时间戳
 fn parse_lrc_time(head: &str) -> u64 {
     let mut parts = head.split(':');
     let minutes = parts.next().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
@@ -145,7 +129,6 @@ fn parse_lrc_time(head: &str) -> u64 {
     minutes * 60_000 + seconds * 1000 + millis
 }
 
-/// 剔除 KRC 字级逐字高亮标签
 fn strip_krc_tags(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut depth = 0_u32;
@@ -220,7 +203,6 @@ mod tests {
         assert_eq!(parse_lrc_time("01:00"), 60_000);
     }
 
-    /// 验证歌词服务在缺省 status 字段时依然能够正常解析。
     #[tokio::test]
     async fn two_step_lyric_flow_accepts_status_less_responses() {
         let mock = Arc::new(MockTransport::new());
@@ -234,7 +216,6 @@ mod tests {
         mock.on_json(
             "/download",
             &serde_json::json!({
-                // 非零类型表示纯文本 LRC 编码。
                 "content": lyra_proto::base64_encode(text.as_bytes()),
                 "contenttype": 1
             }),
@@ -242,19 +223,16 @@ mod tests {
 
         let api = crate::testing::anonymous_api(mock.clone());
 
-        // 第一阶段搜索歌词。
         let reference = search_lyric(&api, "abc123", 226_000, "98765").await.unwrap();
         assert_eq!(reference.id, "12345");
         assert_eq!(reference.accesskey, "AK");
 
-        // 第二阶段下载并解析。
         let downloaded = download_lyric(&api, &reference, "lrc").await.unwrap();
         assert_eq!(downloaded, text);
         let lines = parse_lyrics(&downloaded);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text, "一群嗜血的蚂蚁");
 
-        // 校验歌词搜索带签名且使用独立参数集。
         let search_request = mock.requests().first().cloned().unwrap();
         assert!(
             search_request.query.iter().any(|(k, _)| k == "signature"),

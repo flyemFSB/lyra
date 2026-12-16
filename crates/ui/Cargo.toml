@@ -9,22 +9,17 @@ authors.workspace      = true
 repository.workspace   = true
 publish    = false
 
-# 统一通过 gpui-kit 门面访问 GPUI
 [dependencies]
 gpui-kit    = { workspace = true }
 lyra-app    = { workspace = true }
 lyra-api    = { workspace = true }
 lyra-audio  = { workspace = true }
 async-channel = { workspace = true }
-tokio       = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
-tracing     = { workspace = true }
+tokio       = { version = "1", features = ["rt-multi-thread"] }
 reqwest     = { workspace = true }
 anyhow      = { workspace = true }
 futures     = { workspace = true }
 image       = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-
-# 纯函数单测使用普通 #[test]，无需启用 gpui-kit 的 test-support
-
 
 [lints]
 workspace = true

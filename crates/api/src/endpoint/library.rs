@@ -1,5 +1,3 @@
-//! 音乐库与用户信息端点。
-
 use crate::cache::Freshness;
 use crate::client::Api;
 use crate::codec;
@@ -8,7 +6,6 @@ use crate::model::{Page, Playlist, Song};
 use crate::spec::RequestSpec;
 use serde_json::Value;
 
-/// 获取当前登录用户歌单列表
 pub async fn playlists(api: &Api) -> Result<Vec<Playlist>> {
     let session = api.session();
     crate::spec::ensure_logged_in(&session)?;
@@ -29,13 +26,12 @@ pub async fn playlists(api: &Api) -> Result<Vec<Playlist>> {
         .param("token", session.token())
         .header("x-router", crate::spec::CLOUD_ROUTER);
 
-    let value = api.call(spec, Freshness::PLAYLIST).await?;
+    let value = api.call_shared(spec, Freshness::PLAYLIST).await?;
     Ok(codec::find_array(&value, &["info", "info_list", "list", "playlists"])
         .map(|items| items.iter().filter_map(Playlist::from_value).collect())
         .unwrap_or_default())
 }
 
-/// 分页获取指定歌单内的歌曲列表
 pub async fn playlist_tracks(api: &Api, global_collection_id: &str, page: u32, pagesize: u32) -> Result<Page<Song>> {
     let begin_idx = u64::from(page.saturating_sub(1)) * u64::from(pagesize);
     let spec = RequestSpec::get("/pubsongs/v2/get_other_list_file_nofilt")
@@ -49,12 +45,10 @@ pub async fn playlist_tracks(api: &Api, global_collection_id: &str, page: u32, p
         .param("pagesize", pagesize)
         .param("global_collection_id", global_collection_id);
 
-    let value = api.call(spec, Freshness::PLAYLIST).await?;
+    let value = api.call_shared(spec, Freshness::PLAYLIST).await?;
     let songs = codec::find_array(&value, &["songs", "song_list", "info", "list"])
         .map(|items| Song::list_from(items))
         .unwrap_or_default();
-    // 该端点从不返回 has_next，只能靠总曲目数（data.count）推算是否还有下一页；
-    // 拿不到总数时退化为「满页即可能还有」
     let total = codec::pick_i64_paths(&value, &[&["data", "count"], &["data", "total"], &["count"]]);
     let loaded = begin_idx.saturating_add(songs.len() as u64);
     let has_next = if total > 0 {
@@ -73,7 +67,6 @@ pub async fn playlist_tracks(api: &Api, global_collection_id: &str, page: u32, p
     })
 }
 
-/// 失效歌单相关内存缓存
 pub fn invalidate_playlist_cache(api: &Api, _global_collection_id: &str) {
     api.cache().invalidate_prefix("/pubsongs/v2/get_other_list_file_nofilt");
     api.cache().invalidate_prefix("/v7/get_all_list");
@@ -116,7 +109,6 @@ mod tests {
     #[tokio::test]
     async fn playlist_tracks_computes_begin_idx_and_keeps_paging_off_the_total() {
         let mock = Arc::new(MockTransport::new());
-        // 实网响应没有 has_next，只有 data.count 总数
         mock.on_json(
             "/pubsongs/v2/get_other_list_file_nofilt",
             &serde_json::json!({"status": 1, "data": {"count": 200, "songs": [{"name": "A", "hash": "AB"}]}}),
@@ -132,7 +124,6 @@ mod tests {
             "abtags,hot_cmt,popularization"
         );
 
-        // 已经取满总数时不再给游标，避免无限翻页
         let last = Arc::new(MockTransport::new());
         last.on_json(
             "/pubsongs/v2/get_other_list_file_nofilt",

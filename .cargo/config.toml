@@ -1,8 +1,6 @@
 [alias]
 xtask = "run --package xtask --locked --"
-# 不加 --all-features：避免开启冲突的测试/实验后端
 lint = "clippy --workspace --all-targets -- -D warnings"
 
-# 静态链接 MSVC CRT，免除目标机安装 VC++ 运行库的依赖
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]

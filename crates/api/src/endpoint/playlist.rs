@@ -1,5 +1,3 @@
-//! 歌单歌曲增删端点。
-
 use crate::cache::Freshness;
 use crate::client::Api;
 use crate::error::Result;
@@ -7,7 +5,6 @@ use crate::model::Song;
 use crate::spec::RequestSpec;
 use crate::spec::{ensure_logged_in, now_secs};
 
-/// 向指定歌单添加歌曲
 pub async fn add_songs(api: &Api, listid: &str, songs: &[Song]) -> Result<()> {
     let session = api.session();
     ensure_logged_in(&session)?;
@@ -49,12 +46,11 @@ pub async fn add_songs(api: &Api, listid: &str, songs: &[Song]) -> Result<()> {
         .param("userid", userid)
         .param("token", token);
 
-    api.call(spec, Freshness::SideEffect).await?;
+    api.call_shared(spec, Freshness::SideEffect).await?;
     crate::endpoint::library::invalidate_playlist_cache(api, listid);
     Ok(())
 }
 
-/// 从指定歌单删除指定文件 ID 歌曲
 pub async fn delete_songs(api: &Api, listid: &str, fileids: &[i64]) -> Result<()> {
     let session = api.session();
     ensure_logged_in(&session)?;
@@ -77,7 +73,7 @@ pub async fn delete_songs(api: &Api, listid: &str, fileids: &[i64]) -> Result<()
         .body(body)
         .header("x-router", crate::spec::CLOUD_ROUTER);
 
-    api.call(spec, Freshness::SideEffect).await?;
+    api.call_shared(spec, Freshness::SideEffect).await?;
     crate::endpoint::library::invalidate_playlist_cache(api, listid);
     Ok(())
 }

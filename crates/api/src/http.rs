@@ -1,14 +1,10 @@
-//! 基于 reqwest 的 HTTP 传输层实现。
-
 use async_trait::async_trait;
 
 use crate::error::{Error, Result};
 use crate::transport::{ChunkSink, Method, Request, Response, Transport};
 
-/// 读超时（秒）：流式传输停滞检测的兜底
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Reqwest HTTP 传输层
 #[derive(Debug, Clone)]
 pub struct ReqwestTransport {
     client: reqwest::Client,
@@ -21,28 +17,15 @@ impl Default for ReqwestTransport {
 }
 
 impl ReqwestTransport {
-    /// 创建预设超时的 HTTP 传输实例
     #[must_use]
     pub fn new() -> Self {
-        match Self::try_new() {
-            Ok(transport) => transport,
-            Err(error) => {
-                // 构建失败时退回到默认客户端：宁可失去 HTTP/2 也不能让传输层不可用。
-                // 读超时是停滞检测的兜底，必须保住，因此退回时只保留读超时配置。
-                tracing::warn!(%error, "构建 reqwest 客户端失败，退回最小配置");
-                let client = reqwest::Client::builder()
-                    .read_timeout(READ_TIMEOUT)
-                    .build()
-                    .unwrap_or_default();
-                Self { client }
-            }
-        }
+        Self::try_new().unwrap_or_else(|_| Self {
+            client: reqwest::Client::new(),
+        })
     }
 
-    /// 创建预设超时的 HTTP 传输实例（构建失败时返回错误）
     pub fn try_new() -> Result<Self> {
         let client = reqwest::Client::builder()
-            // 启用 HTTP/2 自适应流控窗口
             .http2_adaptive_window(true)
             .read_timeout(READ_TIMEOUT)
             .build()
@@ -50,12 +33,10 @@ impl ReqwestTransport {
         Ok(Self { client })
     }
 
-    /// 转换网络错误并脱敏 URL
     fn transport_error(error: reqwest::Error) -> Error {
         Error::Transport(error.without_url().to_string())
     }
 
-    /// 装配 reqwest 请求（请求体直接移交，不做整份拷贝）
     fn request(&self, request: Request) -> reqwest::RequestBuilder {
         let Request {
             method,
@@ -117,13 +98,10 @@ impl Transport for ReqwestTransport {
         if !response.status().is_success() {
             return Err(Error::Http {
                 status: response.status().as_u16(),
-                // 截断异常响应体
                 body: crate::codec::truncate(&response.text().await.unwrap_or_default(), 512),
             });
         }
-        // 上报声明的内容总长度
         sink.expected_len(response.content_length());
-        // 流式分块读取并写入接收器
         while let Some(chunk) = response.chunk().await.map_err(ReqwestTransport::transport_error)? {
             sink.chunk(&chunk);
         }

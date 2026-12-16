@@ -1,4 +1,4 @@
-//! 搜索业务端点，支持歌曲关键词检索。
+use std::sync::Arc;
 
 use lyra_proto::consts::SEARCH_CLIENTVER;
 
@@ -10,13 +10,10 @@ use crate::model::{Album, Artist, Page, Playlist, Song};
 use crate::spec::RequestSpec;
 use serde_json::Value;
 
-/// 搜索网关路由主机
 const SEARCH_ROUTER: &str = "complexsearch.kugou.com";
 
-/// 专辑与歌手曲目所在的移动端路由
 const MOBILE_ROUTER: &str = "mobilecdn.kugou.com";
 
-/// 依据关键词分页搜索单曲
 pub async fn songs(api: &Api, keyword: &str, page: u32, pagesize: u32, tag: Option<&str>) -> Result<Page<Song>> {
     let keyword = keyword.trim();
     if keyword.is_empty() {
@@ -33,23 +30,20 @@ pub async fn songs(api: &Api, keyword: &str, page: u32, pagesize: u32, tag: Opti
         .param("privilegefilter", 0)
         .param("area_code", 1)
         .param("dopicfull", 1)
-        // 概念版专享搜索客户端版本号
         .param("clientver", SEARCH_CLIENTVER)
         .header("x-router", SEARCH_ROUTER);
     if let Some(tag) = tag {
         spec = spec.param("tag", tag);
     }
 
-    let value = api.call(spec, Freshness::CATALOG).await?;
+    let value = api.call_shared(spec, Freshness::CATALOG).await?;
     let hits = codec::find_array(&value, &["lists", "list", "songs", "info"])
         .map(|items| Song::list_from(items))
         .unwrap_or_default();
-    // total 是命中的全量条数；拿不到时退化为「满页即可能还有」
     let total = codec::pick_i64_paths(&value, &[&["data", "total"], &["total"]]);
     Ok(paged(hits, page, pagesize, total))
 }
 
-/// 依据关键词分页搜索专辑
 pub async fn albums(api: &Api, keyword: &str, page: u32, pagesize: u32) -> Result<Page<Album>> {
     let (value, page, pagesize) = kind_search(api, "album", keyword, page, pagesize).await?;
     let items = codec::find_array(&value, &["lists", "list"])
@@ -58,7 +52,6 @@ pub async fn albums(api: &Api, keyword: &str, page: u32, pagesize: u32) -> Resul
     Ok(paged(items, page, pagesize, kind_total(&value)))
 }
 
-/// 依据关键词分页搜索歌手
 pub async fn artists(api: &Api, keyword: &str, page: u32, pagesize: u32) -> Result<Page<Artist>> {
     let (value, page, pagesize) = kind_search(api, "author", keyword, page, pagesize).await?;
     let items = codec::find_array(&value, &["lists", "list"])
@@ -67,7 +60,6 @@ pub async fn artists(api: &Api, keyword: &str, page: u32, pagesize: u32) -> Resu
     Ok(paged(items, page, pagesize, kind_total(&value)))
 }
 
-/// 依据关键词分页搜索歌单
 pub async fn playlists(api: &Api, keyword: &str, page: u32, pagesize: u32) -> Result<Page<Playlist>> {
     let (value, page, pagesize) = kind_search(api, "special", keyword, page, pagesize).await?;
     let items = codec::find_array(&value, &["lists", "list"])
@@ -76,36 +68,31 @@ pub async fn playlists(api: &Api, keyword: &str, page: u32, pagesize: u32) -> Re
     Ok(paged(items, page, pagesize, kind_total(&value)))
 }
 
-/// 分页获取专辑曲目
-///
-/// 专辑详情没有独立的「全部曲目」端点：只能按页取，由上层循环拼齐。
 pub async fn album_tracks(api: &Api, album_id: &str, page: u32, pagesize: u32) -> Result<Vec<Song>> {
     let spec = RequestSpec::get("/api/v3/album/song")
         .header("x-router", MOBILE_ROUTER)
         .param("albumid", album_id)
         .param("page", if page == 0 { 1 } else { page })
         .param("pagesize", if pagesize == 0 { 30 } else { pagesize });
-    let value = api.call(spec, Freshness::CATALOG).await?;
+    let value = api.call_shared(spec, Freshness::CATALOG).await?;
     Ok(codec::find_array(&value, &["info", "songs", "list"])
         .map(|items| Song::list_from(items))
         .unwrap_or_default())
 }
 
-/// 分页获取歌手曲目（按热度排序）
 pub async fn artist_tracks(api: &Api, artist_id: &str, page: u32, pagesize: u32) -> Result<Vec<Song>> {
     let spec = RequestSpec::get("/api/v3/singer/song")
         .header("x-router", MOBILE_ROUTER)
         .param("singerid", artist_id)
         .param("page", if page == 0 { 1 } else { page })
         .param("pagesize", if pagesize == 0 { 30 } else { pagesize });
-    let value = api.call(spec, Freshness::CATALOG).await?;
+    let value = api.call_shared(spec, Freshness::CATALOG).await?;
     Ok(codec::find_array(&value, &["info", "songs", "list"])
         .map(|items| Song::list_from(items))
         .unwrap_or_default())
 }
 
-/// 专辑/歌手/歌单搜索共用同一套 v1 端点与参数
-async fn kind_search(api: &Api, kind: &str, keyword: &str, page: u32, pagesize: u32) -> Result<(Value, u32, u32)> {
+async fn kind_search(api: &Api, kind: &str, keyword: &str, page: u32, pagesize: u32) -> Result<(Arc<Value>, u32, u32)> {
     let keyword = keyword.trim();
     if keyword.is_empty() {
         return Err(Error::Decode("搜索关键词为空".to_owned()));
@@ -121,16 +108,14 @@ async fn kind_search(api: &Api, kind: &str, keyword: &str, page: u32, pagesize: 
         .param("area_code", 1)
         .param("clientver", SEARCH_CLIENTVER)
         .header("x-router", SEARCH_ROUTER);
-    let value = api.call(spec, Freshness::CATALOG).await?;
+    let value = api.call_shared(spec, Freshness::CATALOG).await?;
     Ok((value, page, pagesize))
 }
 
-/// 读取搜索结果的命中总数
 fn kind_total(value: &Value) -> i64 {
     codec::pick_i64_paths(value, &[&["data", "total"], &["total"]])
 }
 
-/// 按页码与命中总数计算下一页游标
 fn paged<T>(items: Vec<T>, page: u32, pagesize: u32, total: i64) -> Page<T> {
     let loaded = u64::from(page.saturating_sub(1)) * u64::from(pagesize) + items.len() as u64;
     let has_next = if total > 0 {

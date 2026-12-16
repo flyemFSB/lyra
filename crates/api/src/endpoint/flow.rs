@@ -1,5 +1,3 @@
-//! 推荐流业务端点。
-
 use lyra_proto::consts::{APPID, CLIENTVER};
 use lyra_proto::sign_params_key;
 use serde_json::Value;
@@ -12,30 +10,20 @@ use crate::model::{Page, Song};
 use crate::spec::RequestSpec;
 use crate::spec::now_millis;
 
-/// 首页发现接口客户端版本号
 pub const DISCOVER_CLIENTVER: u32 = 20_809;
 
-/// 获取每日推荐歌曲列表
 pub async fn daily(api: &Api, platform: &str) -> Result<Page<Song>> {
     let body = serde_json::json!({
         "platform": if platform.is_empty() { "android" } else { platform },
-        // 上游要求 int64：字符串会被判为类型错误（20002）
         "userid": api.session().userid(),
     });
     let spec = RequestSpec::post("/everyday_song_recommend")
         .body(body)
         .header("x-router", "everydayrec.service.kugou.com");
-    let value = api.call(spec, Freshness::FLOW).await?;
+    let value = api.call_shared(spec, Freshness::FLOW).await?;
     Ok(Page::single(songs_of(&value)))
 }
 
-/// 拉取私人 FM 电台歌曲（无状态推荐流）
-///
-/// 上游只在请求里带“当前曲目 + 剩余首数”时才会往后推荐：
-/// 首进用 `action=login`；续拉用 `action=play` 并带上本地队列最后一首
-/// （`hash`/`songid`/`mixsongid`）与 `remain_songcnt`。
-/// 缺了这些字段，服务端会把每次请求都当成新的开始，反复返回同一批歌。
-/// `mark` 回传上一页的 `mark_list`，让服务端接上同一条推荐流。
 pub async fn personal_fm(
     api: &Api,
     mode: &str,
@@ -73,7 +61,6 @@ pub async fn personal_fm(
     }
     if let Some(song) = previous {
         body["hash"] = serde_json::json!(song.hash);
-        // 上游靠 mixsongid/songid 定位当前曲目；缺 id 时只靠 hash
         if song.mixsongid > 0 {
             body["songid"] = serde_json::json!(song.mixsongid.to_string());
             body["mixsongid"] = serde_json::json!(song.mixsongid);
@@ -86,7 +73,7 @@ pub async fn personal_fm(
     let spec = RequestSpec::post("/v2/personal_recommend")
         .body(body)
         .header("x-router", "persnfm.service.kugou.com");
-    let value = api.call(spec, Freshness::FLOW).await?;
+    let value = api.call_shared(spec, Freshness::FLOW).await?;
     let cursor = codec::find_str(&value, &["mark_list"]);
     Ok(Page {
         items: songs_of(&value),
@@ -97,7 +84,6 @@ pub async fn personal_fm(
     })
 }
 
-/// 获取首页发现推荐歌曲
 pub async fn home_discover(api: &Api, pagesize: u32, today_play_num: u32) -> Result<Page<Song>> {
     let userid = api.session().userid();
     let body = serde_json::json!({
@@ -120,11 +106,10 @@ pub async fn home_discover(api: &Api, pagesize: u32, today_play_num: u32) -> Res
         .param("platform", "android")
         .param("userid", userid)
         .param("clientver", DISCOVER_CLIENTVER);
-    let value = api.call(spec, Freshness::FLOW).await?;
+    let value = api.call_shared(spec, Freshness::FLOW).await?;
     Ok(Page::single(songs_of(&value)))
 }
 
-/// 从响应体多变结构中解析歌曲列表
 fn songs_of(value: &Value) -> Vec<Song> {
     codec::find_array(value, &["song_list", "songs", "items", "list", "data"])
         .map(|items| Song::list_from(items))
@@ -162,7 +147,6 @@ mod tests {
 
     #[tokio::test]
     async fn daily_forces_post_numeric_userid() {
-        // 上游把请求体的 userid 解析为 int64：传字符串会被判类型错误（20002）。
         let mock = Arc::new(MockTransport::new());
         mock.on_json(
             "/everyday_song_recommend",
@@ -209,7 +193,6 @@ mod tests {
             .await
             .unwrap();
         let body: Value = serde_json::from_slice(mock.last_request().unwrap().body.as_deref().unwrap()).unwrap();
-        // 续拉必须带上一首与剩余首数，否则上游反复返回同一批推荐（红心电台死循环的根因）
         assert_eq!(body["action"], "play");
         assert_eq!(body["hash"], "AA");
         assert_eq!(body["songid"], "42");

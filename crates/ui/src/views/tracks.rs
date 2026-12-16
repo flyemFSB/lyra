@@ -1,5 +1,3 @@
-//! 通用曲目行与桌面端表格渲染组件。
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -14,36 +12,31 @@ use crate::bridge::{Backend, Msg};
 use crate::format::format_duration;
 use crate::shell::AppShell;
 use crate::theme::{
-    ACCENT_GREEN, CARD_BORDER, ROW_HEIGHT, SURFACE_HOVER, TEXT_FAINT, TEXT_MUTED, TEXT_PRIMARY, audio_equalizer,
-    hex_rgb, quality_badge, skeleton_shimmer, song_cover,
+    GLASS_ACTIVE_BG, GLASS_ACTIVE_BORDER, GLASS_BG, GLASS_BG_SUBTLE, GLASS_BORDER_STRONG, GLASS_BORDER_SUBTLE, PRIMARY,
+    ROW_HEIGHT, TEXT_FAINT, TEXT_MUTED, TEXT_ON_SURFACE, TEXT_PRIMARY, audio_equalizer, quality_badge,
+    skeleton_shimmer, song_cover,
 };
 use crate::views::player::PlayerModel;
 
-/// 曲目行的展示模型
-///
-/// GPUI 的 `render` 每帧都会重跑，因此不能在渲染期构造字符串。
-/// 所有展示文本在数据到达时一次性预格式化，渲染时只做引用计数克隆。
+#[derive(Clone)]
 pub(crate) struct TrackRow {
-    /// 主标题（歌名）
     pub(crate) title: SharedString,
-    /// 副标题（歌手名）
     pub(crate) singer: SharedString,
-    /// 所属专辑
     pub(crate) album: SharedString,
-    /// 时长文本
     pub(crate) duration: SharedString,
-    /// 序号文本（01、02…）
     pub(crate) index: SharedString,
-    /// 封面图片 URL
-    pub(crate) cover: SharedString,
+    pub(crate) cover: SharedUri,
 }
 
-/// 为一组歌曲预构建展示模型
 pub(crate) fn build_rows(songs: &[Song]) -> Vec<TrackRow> {
+    build_rows_from(songs, 0)
+}
+
+pub(crate) fn build_rows_from(songs: &[Song], start_index: usize) -> Vec<TrackRow> {
     songs
         .iter()
         .enumerate()
-        .map(|(index, song)| TrackRow {
+        .map(|(offset, song)| TrackRow {
             title: SharedString::from(song.display_title()),
             singer: SharedString::from(song.display_singer()),
             album: SharedString::from(if song.album_name.trim().is_empty() {
@@ -52,38 +45,26 @@ pub(crate) fn build_rows(songs: &[Song]) -> Vec<TrackRow> {
                 song.album_name.trim()
             }),
             duration: format_duration(song.duration_ms),
-            index: SharedString::from(format!("{:02}", index + 1)),
-            cover: SharedString::from(song.cover_at(120)),
+            index: SharedString::from(format!("{:02}", start_index + offset + 1)),
+            cover: SharedUri::from(song.cover_at(120)),
         })
         .collect()
 }
 
-/// 曲目行渲染所需的上下文
 pub(crate) struct RowContext<'a> {
-    /// 歌曲队列
     pub(crate) queue: &'a Arc<Vec<Song>>,
-    /// 队列的预格式化展示模型
     pub(crate) rows: &'a Arc<Vec<TrackRow>>,
-    /// 外壳实体（点击行时替换播放队列）
     pub(crate) shell: &'a WeakEntity<AppShell>,
-    /// 后端桥接（收藏、移除等动作）
     pub(crate) backend: &'a Backend,
-    /// 当前选中的曲目索引（键盘导航或单击选中态）
     pub(crate) selected_index: Option<usize>,
-    /// 单击行时的回调（同时写入选中态，供键盘导航复用）
     pub(crate) on_select: Option<SelectCallback>,
-    /// 歌曲真实最高音质缓存（hash → Hi-Res / SQ / 空串）
     pub(crate) qualities: &'a HashMap<String, &'static str>,
-    /// 批量选择态：`Some` 表示处于批量模式，集合内为已勾选的行下标
     pub(crate) checked: Option<&'a HashSet<usize>>,
-    /// 当前列表是否为「我喜欢」：里面的歌已在收藏里，不再展示收藏按钮
     pub(crate) in_liked: bool,
 }
 
-/// 单击行回调函数类型
 pub(crate) type SelectCallback = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// 渲染普通歌曲行（无移除按钮）
 pub(crate) fn song_row(index: usize, ctx: &RowContext<'_>, cur_hash: Option<&str>, is_playing: bool) -> AnyElement {
     let this_hash = ctx.queue.get(index).map(|song| song.hash.as_str());
     let is_current = cur_hash.is_some() && cur_hash == this_hash;
@@ -93,7 +74,6 @@ pub(crate) fn song_row(index: usize, ctx: &RowContext<'_>, cur_hash: Option<&str
     track_row(index, row, ctx, None, is_current, is_playing)
 }
 
-/// 读取当前播放状态（整批读取一次，避免每行都做一次实体读取）
 pub(crate) fn current_play_state(player: &Entity<PlayerModel>, cx: &App) -> (Option<String>, bool) {
     let model = player.read(cx);
     (
@@ -102,17 +82,32 @@ pub(crate) fn current_play_state(player: &Entity<PlayerModel>, cx: &App) -> (Opt
     )
 }
 
-/// 为一批歌曲请求真实最高音质（已查询过的 hash 不重复请求）
-///
-/// 结果以 `Msg::Qualities` 回到外壳并写入共享播放模型。
-/// 这里不能改走 `shell.update`：视图的 `on_*` 回调本身就在 shell 的一次
-/// update 里执行，重入 update 会直接 panic。
+pub(crate) fn player_state_dirty(
+    model: &PlayerModel,
+    last_hash: &mut Option<String>,
+    last_playing: &mut bool,
+    last_rev: &mut u64,
+) -> Option<bool> {
+    let hash_changed = model.current_hash() != last_hash.as_deref();
+    let playing = model.snapshot.state == lyra_audio::State::Playing;
+    let rev = model.state_rev();
+    if !hash_changed && playing == *last_playing && rev == *last_rev {
+        return None;
+    }
+    if hash_changed {
+        *last_hash = model.current_hash().map(str::to_owned);
+    }
+    *last_playing = playing;
+    *last_rev = rev;
+    Some(hash_changed)
+}
+
 pub(crate) fn request_qualities(player: &Entity<PlayerModel>, backend: &Backend, songs: &[Song], cx: &App) {
     let known = player.read(cx).qualities.clone();
     let mut seen = HashSet::new();
     let pending: Vec<Song> = songs
         .iter()
-        .filter(|song| !song.hash.is_empty() && !known.contains_key(&song.hash) && seen.insert(song.hash.clone()))
+        .filter(|song| !song.hash.is_empty() && !known.contains_key(&song.hash) && seen.insert(song.hash.as_str()))
         .cloned()
         .collect();
     if pending.is_empty() {
@@ -122,73 +117,31 @@ pub(crate) fn request_qualities(player: &Entity<PlayerModel>, backend: &Backend,
     backend.spawn(async move {
         match app.song_qualities(&pending).await {
             Ok(list) => Msg::Qualities(list),
-            Err(error) => {
-                tracing::warn!(%error, "获取歌曲音质失败");
-                Msg::Noop
-            }
+            Err(_) => Msg::Noop,
         }
     });
 }
 
-/// 桌面端表格表头（轻量 12px 浅灰表头，单行多列对齐）
 pub(crate) fn table_header() -> AnyElement {
     h_flex()
         .w_full()
-        .h(px(34.0))
+        .h(px(36.0))
         .px_3()
         .gap(px(10.0))
         .items_center()
         .border_b_1()
-        .border_color(CARD_BORDER)
-        .text_size(px(12.0))
+        .border_color(GLASS_BORDER_SUBTLE)
+        .text_size(px(11.5))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(TEXT_FAINT)
-        // # 序号 (40px)
-        .child(
-            div()
-                .w(px(40.0))
-                .flex_shrink_0()
-                .flex()
-                .justify_center()
-                .child("#"),
-        )
-        // 标题 (40% 弹性拉伸)
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_grow(8.0)
-                .pl_1()
-                .child("标题"),
-        )
-        // 歌手 (25% 弹性拉伸)
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_grow(5.0)
-                .child("歌手"),
-        )
-        // 专辑 (25% 弹性拉伸)
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_grow(5.0)
-                .child("专辑"),
-        )
-        // 时长 & 操作 (100px 固定靠右)
-        .child(
-            div()
-                .w(px(100.0))
-                .flex_shrink_0()
-                .text_right()
-                .pr_3()
-                .child("时长"),
-        )
+        .child(div().w(px(40.0)).flex_shrink_0().flex().justify_center().child("#"))
+        .child(div().flex_1().min_w(px(0.0)).flex_grow(8.0).pl_1().child("标题"))
+        .child(div().flex_1().min_w(px(0.0)).flex_grow(5.0).child("歌手"))
+        .child(div().flex_1().min_w(px(0.0)).flex_grow(5.0).child("专辑"))
+        .child(div().w(px(100.0)).flex_shrink_0().text_right().pr_3().child("时长"))
         .into_any_element()
 }
 
-/// 渲染单首桌面端多列表格曲目行
 pub(crate) fn track_row(
     index: usize,
     row: &TrackRow,
@@ -219,26 +172,25 @@ pub(crate) fn track_row(
         .w_full()
         .px_3()
         .gap(px(10.0))
-        .rounded(px(6.0))
+        .rounded(px(10.0))
         .cursor_pointer()
         .items_center()
-        .when(is_current, |this| this.bg(hex_rgb(0xf0fdf4)))
+        .when(is_current, |this| {
+            this.bg(GLASS_ACTIVE_BG).border_1().border_color(GLASS_ACTIVE_BORDER)
+        })
         .when(!is_current && (is_selected || is_checked), |this| {
-            this.bg(hex_rgb(0xf3f4f6)).border_1().border_color(hex_rgb(0xd1d5db))
+            this.bg(GLASS_BG).border_1().border_color(GLASS_BORDER_STRONG)
         })
         .when(!is_current && !is_selected && !is_checked, |this| {
-            this.hover(|style| style.bg(SURFACE_HOVER))
+            this.hover(|style| style.bg(GLASS_BG_SUBTLE))
         })
         .on_click(move |event, window, cx| {
-            // 双击的第二下不再重复触发：第一下已经插队播放了
             if event.click_count() >= 2 {
                 return;
             }
             if let Some(select_fn) = &on_select {
-                // 选中态只用于键盘导航高亮，单击仍然直接播放
                 select_fn(index, window, cx);
             }
-            // 批量模式下单击只勾选，不切歌
             if batch {
                 return;
             }
@@ -246,7 +198,6 @@ pub(crate) fn track_row(
                 .update(cx, |shell, cx| shell.play_queue(play_queue.clone(), index, cx))
                 .ok();
         })
-        // 1. [ 批量勾选框 / # 序号 / 3柱声波均衡器 (40px 固定居中) ]
         .child(
             div()
                 .w(px(40.0))
@@ -255,7 +206,7 @@ pub(crate) fn track_row(
                 .items_center()
                 .justify_center()
                 .when(is_checked, |this| {
-                    this.child(Icon::new(IconName::SquareCheck).size(px(16.0)).text_color(ACCENT_GREEN))
+                    this.child(Icon::new(IconName::SquareCheck).size(px(16.0)).text_color(PRIMARY))
                 })
                 .when(!is_checked && batch, |this| {
                     this.child(Icon::new(IconName::Square).size(px(16.0)).text_color(TEXT_FAINT))
@@ -273,7 +224,6 @@ pub(crate) fn track_row(
                     )
                 }),
         )
-        // 2. [ 标题列 (40% 弹性拉伸)：封面 (36x36px) + 歌名 + SQ微标签 ]
         .child(
             h_flex()
                 .flex_1()
@@ -281,7 +231,7 @@ pub(crate) fn track_row(
                 .flex_grow(8.0)
                 .gap(px(10.0))
                 .items_center()
-                .child(song_cover(row.cover.as_ref(), row.title.as_ref(), 36.0))
+                .child(song_cover(&row.cover, row.title.as_ref(), 36.0))
                 .child(
                     h_flex()
                         .flex_1()
@@ -296,18 +246,13 @@ pub(crate) fn track_row(
                                 } else {
                                     FontWeight::MEDIUM
                                 })
-                                .text_color(if is_current {
-                                    ACCENT_GREEN
-                                } else {
-                                    TEXT_PRIMARY
-                                })
+                                .text_color(if is_current { TEXT_PRIMARY } else { TEXT_ON_SURFACE })
                                 .truncate()
                                 .child(row.title.clone()),
                         )
                         .child(quality_badge(quality)),
                 ),
         )
-        // 3. [ 歌手列 (25% 弹性拉伸)：单独一列，悬浮高亮 ]
         .child(
             div()
                 .flex_1()
@@ -315,11 +260,10 @@ pub(crate) fn track_row(
                 .flex_grow(5.0)
                 .text_xs()
                 .text_color(TEXT_MUTED)
-                .hover(|s| s.text_color(ACCENT_GREEN))
+                .hover(|s| s.text_color(TEXT_PRIMARY))
                 .truncate()
                 .child(row.singer.clone()),
         )
-        // 4. [ 专辑列 (25% 弹性拉伸)：展示所属专辑 ]
         .child(
             div()
                 .flex_1()
@@ -330,12 +274,10 @@ pub(crate) fn track_row(
                 .truncate()
                 .child(row.album.clone()),
         )
-        // 5. [ 时长 & Hover-to-Reveal 交互区 (100px 固定靠右) ]
         .child({
             let removable_listid = removable_listid.cloned();
             let menu_shell = ctx.shell.clone();
-            let menu_song = song.clone();
-            // 「我喜欢」里的歌本来就在该歌单里，不再提供收藏按钮
+            let menu_queue = ctx.queue.clone();
             let in_liked = ctx.in_liked;
 
             div()
@@ -347,7 +289,6 @@ pub(crate) fn track_row(
                 .items_center()
                 .justify_end()
                 .pr_2()
-                // 常态显示时长（若为 0 显示骨架微光；鼠标悬浮时平滑淡出）
                 .child(
                     div()
                         .group_hover("track_row", |s| s.opacity(0.0))
@@ -360,7 +301,6 @@ pub(crate) fn track_row(
                             div().child(row.duration.clone()).into_any_element()
                         }),
                 )
-                // 鼠标 Hover 到该行时时长淡出，浮现 [ 红心 ] [ ··· 更多 ]
                 .child(
                     h_flex()
                         .absolute()
@@ -369,11 +309,7 @@ pub(crate) fn track_row(
                         .gap(px(2.0))
                         .opacity(0.0)
                         .group_hover("track_row", |s| s.opacity(1.0))
-                        // 按钮不能再屏蔽 behind hitbox：block_mouse_except_scroll 会让
-                        // 行自身的 hover 判定失效，按钮一被悬浮就整体淡出且点不到。
-                        // 改用 mouse-down 阻止冒泡，行不会收到点击，自然不会再切歌。
                         .on_mouse_down(MouseButton::Left, |_event, _window, cx| cx.stop_propagation())
-                        // [ 红心 ] 收藏到「我喜欢」
                         .when(!in_liked, |this| {
                             this.child(
                                 Button::new(("like", index))
@@ -393,7 +329,6 @@ pub(crate) fn track_row(
                                     }),
                             )
                         })
-                        // [ ··· 更多 ] 展开菜单：添加到歌单 / 从歌单移除
                         .child(
                             Button::new(("more", index))
                                 .ghost()
@@ -401,8 +336,11 @@ pub(crate) fn track_row(
                                 .icon(IconName::Ellipsis)
                                 .tooltip("更多操作")
                                 .on_click(move |event, _window, cx| {
+                                    let Some(song) = menu_queue.get(index) else {
+                                        return;
+                                    };
                                     let position = event.position();
-                                    let song = menu_song.clone();
+                                    let song = song.clone();
                                     let listid = removable_listid.as_ref().map(ToString::to_string);
                                     menu_shell
                                         .update(cx, |shell, cx| shell.open_row_menu(song, listid, position, cx))

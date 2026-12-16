@@ -11,7 +11,6 @@ publish    = false
 
 [features]
 default = []
-# 基于 reqwest 实现 Transport，供 CLI 和集成测试使用
 http = ["dep:reqwest"]
 
 [dependencies]
@@ -27,7 +26,6 @@ async-channel = { workspace = true }
 url         = { workspace = true }
 chrono      = { workspace = true }
 reqwest     = { workspace = true, optional = true }
-tracing     = { workspace = true }
 
 [dev-dependencies]
 tokio   = { version = "1", features = ["rt", "macros", "time"] }

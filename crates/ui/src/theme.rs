@@ -1,12 +1,10 @@
-//! 界面主题系统与常用视觉组件
-
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// 十六进制 RGB 颜色构造
 pub(crate) const fn hex_rgb(hex: u32) -> Rgba {
     let [_, r, g, b] = hex.to_be_bytes();
     Rgba {
@@ -17,107 +15,215 @@ pub(crate) const fn hex_rgb(hex: u32) -> Rgba {
     }
 }
 
-/// 窗口画布背景色（Level 0 基准冷浅灰）
-pub(crate) const CANVAS_BG: Rgba = hex_rgb(0xf4f5f7);
+pub(crate) const fn hex_rgba(hex: u32, a: f32) -> Rgba {
+    let [_, r, g, b] = hex.to_be_bytes();
+    Rgba {
+        r: (r as f32) / 255.0,
+        g: (g as f32) / 255.0,
+        b: (b as f32) / 255.0,
+        a,
+    }
+}
 
-/// 工作区主卡片背景色（Level 1 纯白）
-pub(crate) const CARD_BG: Rgba = hex_rgb(0xffffff);
+pub(crate) const fn black_alpha(a: f32) -> Rgba {
+    Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a,
+    }
+}
 
-/// 卡片边框颜色（微弱分隔）
-pub(crate) const CARD_BORDER: Rgba = hex_rgb(0xe5e7eb);
+pub(crate) const SURFACE: Rgba = hex_rgb(0xf5f5f7);
 
-/// 悬停高亮背景色（Level 2 填充色微变）
-pub(crate) const SURFACE_HOVER: Rgba = hex_rgb(0xf0f2f5);
+pub(crate) const CONTENT_BG: Rgba = hex_rgb(0xffffff);
 
-/// 翡翠绿品牌主色（仅用于核心交互点）
-pub(crate) const ACCENT_GREEN: Rgba = hex_rgb(0x10b981);
+pub(crate) const PRIMARY: Rgba = hex_rgb(0x5f6b66);
 
-/// 翡翠绿悬停加深色
-pub(crate) const ACCENT_GREEN_HOVER: Rgba = hex_rgb(0x059669);
+pub(crate) const ON_PRIMARY: Rgba = hex_rgb(0xffffff);
 
-/// 翡翠绿极浅背景（用于声波指示或激活点缀）
-pub(crate) const ACCENT_GREEN_LIGHT: Rgba = hex_rgb(0xecfdf5);
+pub(crate) const PRIMARY_HOVER: Rgba = hex_rgb(0x4d5854);
 
-/// 翡翠绿轻描边色
-pub(crate) const ACCENT_GREEN_BORDER: Rgba = hex_rgb(0xa7f3d0);
+pub(crate) const ACCENT_INK: Rgba = hex_rgb(0x1d1d1f);
 
-// 基础文字颜色层级
-pub(crate) const TEXT_PRIMARY: Rgba = hex_rgb(0x111827);
-pub(crate) const TEXT_MUTED: Rgba = hex_rgb(0x6b7280);
-pub(crate) const TEXT_FAINT: Rgba = hex_rgb(0x9ca3af);
+pub(crate) const APPLE_RED: Rgba = hex_rgb(0xff3b30);
 
-/// VIP 会员卡片温润浅金微渐变与品质调和色（降低对比度，消除黑块割裂感）
-pub(crate) const VIP_GOLD_BG: Rgba = hex_rgb(0xfdfbf7);
-#[allow(dead_code)]
-pub(crate) const VIP_GOLD_SURFACE: Rgba = hex_rgb(0xf8f4ec);
-pub(crate) const VIP_GOLD_BORDER: Rgba = hex_rgb(0xf0e6d2);
-pub(crate) const VIP_GOLD_TEXT: Rgba = hex_rgb(0x785924);
-pub(crate) const VIP_GOLD_MUTED: Rgba = hex_rgb(0x9c7842);
+pub(crate) const APPLE_RED_BG: Rgba = hex_rgba(0xff3b30, 0.10);
+
+pub(crate) const APPLE_RED_BORDER: Rgba = hex_rgba(0xff3b30, 0.22);
+
+pub(crate) const ERROR: Rgba = hex_rgb(0xdc2626);
+
+pub(crate) const ERROR_BG: Rgba = hex_rgba(0xff3b30, 0.10);
+
+pub(crate) const SUCCESS: Rgba = hex_rgb(0x248a3d);
+
+pub(crate) const SUCCESS_BG: Rgba = hex_rgba(0x34c759, 0.12);
+
+pub(crate) const GLASS_BG_SUBTLE: Rgba = hex_rgb(0xf7f7f9);
+
+pub(crate) const GLASS_BG: Rgba = hex_rgb(0xefeff2);
+
+pub(crate) const GLASS_BG_HOVER: Rgba = hex_rgb(0xe8e8ed);
+
+pub(crate) const GLASS_BG_ELEVATED: Rgba = hex_rgb(0xffffff);
+
+pub(crate) const GLASS_MODAL_BG: Rgba = hex_rgba(0xffffff, 0.98);
+
+pub(crate) const GLASS_ACTIVE_BG: Rgba = hex_rgb(0xf0f0f3);
+
+pub(crate) const GLASS_ACTIVE_BORDER: Rgba = hex_rgb(0xd1d1d6);
+
+pub(crate) const GLASS_BORDER_SUBTLE: Rgba = hex_rgb(0xebebef);
+
+pub(crate) const GLASS_BORDER: Rgba = hex_rgb(0xe5e5ea);
+
+pub(crate) const GLASS_BORDER_STRONG: Rgba = hex_rgb(0xd1d1d6);
+
+pub(crate) const TEXT_PRIMARY: Rgba = hex_rgb(0x1d1d1f);
+
+pub(crate) const TEXT_ON_SURFACE: Rgba = hex_rgb(0x2c2c2e);
+
+pub(crate) const TEXT_MUTED: Rgba = hex_rgb(0x6e6e73);
+
+pub(crate) const TEXT_FAINT: Rgba = hex_rgb(0x8e8e93);
+
+pub(crate) const VIP_GOLD_BG: Rgba = hex_rgb(0xfaf8f5);
+pub(crate) const VIP_GOLD_BORDER: Rgba = hex_rgb(0xeae4d9);
+pub(crate) const VIP_GOLD_TEXT: Rgba = hex_rgb(0x1d1d1f);
+pub(crate) const VIP_GOLD_MUTED: Rgba = hex_rgb(0x6e6e73);
 pub(crate) const VIP_GOLD_ICON_BG: Rgba = hex_rgb(0xfef3c7);
-pub(crate) const VIP_GOLD_ICON_FG: Rgba = hex_rgb(0xd97706);
+pub(crate) const VIP_GOLD_ICON_FG: Rgba = hex_rgb(0xb45309);
 
-/// 曲目列表单行高度（桌面端单行表格规范）
-pub(crate) const ROW_HEIGHT: f32 = 48.0;
+pub(crate) const ROW_HEIGHT: f32 = 50.0;
 
-/// 生成等高虚拟列表行高集合
 pub(crate) fn row_sizes(n: usize) -> std::rc::Rc<Vec<Size<Pixels>>> {
     std::rc::Rc::new((0..n).map(|_| size(px(0.0), px(ROW_HEIGHT))).collect())
 }
 
-/// 构造主内容圆角卡片容器（Level 1：无生硬外边框，轻微漫反射投影）
 pub(crate) fn main_card() -> Div {
     div()
-        .bg(CARD_BG)
-        .rounded(px(12.0))
+        .bg(CONTENT_BG)
+        .rounded(px(14.0))
         .border_1()
-        .border_color(hex_rgb(0xebedf1))
+        .border_color(GLASS_BORDER)
         .shadow_sm()
 }
 
-/// 构造通用胶囊徽标组件
+pub(crate) fn glass_card() -> Div {
+    div()
+        .bg(GLASS_BG_SUBTLE)
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(GLASS_BORDER)
+}
+
+pub(crate) fn glass_modal() -> Div {
+    div()
+        .bg(GLASS_MODAL_BG)
+        .rounded(px(14.0))
+        .border_1()
+        .border_color(GLASS_BORDER_STRONG)
+        .shadow_xl()
+}
+
+pub(crate) fn primary_pill_button(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .h(px(34.0))
+        .px(px(16.0))
+        .rounded(px(999.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .bg(if disabled { hex_rgb(0xd1d1d6) } else { PRIMARY })
+        .text_color(if disabled { hex_rgb(0x8e8e93) } else { ON_PRIMARY })
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .when(!disabled, |this| {
+            this.cursor_pointer().shadow_xs().hover(|s| s.bg(PRIMARY_HOVER))
+        })
+        .when(disabled, gpui_kit::Styled::cursor_default)
+        .when_some(icon, |this, icon_name| this.child(Icon::new(icon_name).size(px(14.0))))
+        .child(label)
+}
+
+pub(crate) fn ghost_pill_button(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
+    label: impl Into<SharedString>,
+    disabled: bool,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    div()
+        .id(id)
+        .role(Role::Button)
+        .h(px(34.0))
+        .px(px(14.0))
+        .rounded(px(999.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .bg(GLASS_BG_SUBTLE)
+        .border_1()
+        .border_color(GLASS_BORDER)
+        .text_color(if disabled { TEXT_FAINT } else { TEXT_PRIMARY })
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .when(!disabled, |this| {
+            this.cursor_pointer()
+                .hover(|s| s.bg(GLASS_BG_HOVER).border_color(GLASS_BORDER_STRONG))
+        })
+        .when(disabled, gpui_kit::Styled::cursor_default)
+        .when_some(icon, |this, icon_name| this.child(Icon::new(icon_name).size(px(14.0))))
+        .child(label)
+}
+
 pub(crate) fn badge(text: impl Into<SharedString>, bg: impl Into<Hsla>, fg: impl Into<Hsla>) -> impl IntoElement {
     div()
-        .px(px(6.0))
-        .py(px(1.0))
+        .px(px(8.0))
+        .py(px(2.0))
         .rounded(px(999.0))
         .bg(bg.into())
+        .border_1()
+        .border_color(black_alpha(0.05))
         .text_color(fg.into())
         .text_size(px(10.5))
         .font_weight(FontWeight::MEDIUM)
         .child(text.into())
 }
 
-/// 构造音质微标（只接受真实最高音质：Hi-Res 小金标 / SQ 蓝标，其余不展示）
-///
-/// 标签是 `'static` 字面量：渲染期不分配字符串。
 pub(crate) fn quality_badge(label: &'static str) -> AnyElement {
     match label {
-        // 小金标：Hi-Res Audio 认证标志的金色渐变质感
         "Hi-Res" => div()
             .px(px(5.0))
             .py(px(1.0))
-            .rounded(px(3.0))
-            .bg(linear_gradient(
-                135.0,
-                linear_color_stop(hex_rgb(0xffe08a), 0.0),
-                linear_color_stop(hex_rgb(0xe0b03a), 1.0),
-            ))
+            .rounded(px(4.0))
+            .bg(hex_rgb(0xfef3c7))
             .border_1()
-            .border_color(hex_rgb(0xc9982b))
-            .text_color(hex_rgb(0x5b4200))
+            .border_color(hex_rgb(0xfde68a))
+            .text_color(hex_rgb(0x92400e))
             .text_size(px(9.0))
             .font_weight(FontWeight::BOLD)
             .child(SharedString::new_static("Hi-Res"))
             .into_any_element(),
-        // SQ（无损）蓝标
         "SQ" => div()
-            .px(px(4.0))
+            .px(px(4.5))
             .py(px(0.5))
-            .rounded(px(3.0))
-            .bg(hex_rgb(0xeff6ff))
+            .rounded(px(4.0))
+            .bg(GLASS_BG)
             .border_1()
-            .border_color(hex_rgb(0xbfdbfe))
-            .text_color(hex_rgb(0x2563eb))
+            .border_color(GLASS_BORDER_STRONG)
+            .text_color(TEXT_MUTED)
             .text_size(px(9.0))
             .font_weight(FontWeight::SEMIBOLD)
             .child(SharedString::new_static("SQ"))
@@ -126,24 +232,23 @@ pub(crate) fn quality_badge(label: &'static str) -> AnyElement {
     }
 }
 
-/// 构造骨架屏微光条纹占位组件（用于时长等未就绪数据，消除 0:00 悬空感）
 pub(crate) fn skeleton_shimmer(width: f32, height: f32, id: impl Into<ElementId>) -> AnyElement {
     div()
         .w(px(width))
         .h(px(height))
         .rounded(px(height / 2.0))
-        .bg(hex_rgb(0xe5e7eb))
+        .bg(hex_rgb(0xe5e5ea))
         .with_animation(
             id,
             Animation::new(Duration::from_millis(1400))
                 .repeat()
-                .with_easing(pulsating_between(0.35, 0.85)),
+                .with_easing(pulsating_between(0.35, 0.85))
+                .with_max_fps(10.0),
             gpui_kit::Styled::opacity,
         )
         .into_any_element()
 }
 
-/// 构造 3 柱实时动态声波均衡器图标组件（跳动的柱形频谱，暂停时平滑回落平齐）
 pub(crate) fn audio_equalizer(is_playing: bool, id: impl Into<ElementId>) -> AnyElement {
     let id_base: ElementId = id.into();
     if is_playing {
@@ -152,29 +257,32 @@ pub(crate) fn audio_equalizer(is_playing: bool, id: impl Into<ElementId>) -> Any
             .items_end()
             .h(px(14.0))
             .child(
-                div().w(px(2.5)).rounded(px(1.0)).bg(ACCENT_GREEN).with_animation(
+                div().w(px(2.5)).rounded(px(1.5)).bg(ACCENT_INK).with_animation(
                     (id_base.clone(), "eq_bar_1"),
                     Animation::new(Duration::from_millis(650))
                         .repeat()
-                        .with_easing(pulsating_between(0.35, 1.0)),
+                        .with_easing(pulsating_between(0.35, 1.0))
+                        .with_max_fps(20.0),
                     |bar, delta| bar.h(px(4.0 + 10.0 * delta)),
                 ),
             )
             .child(
-                div().w(px(2.5)).rounded(px(1.0)).bg(ACCENT_GREEN).with_animation(
+                div().w(px(2.5)).rounded(px(1.5)).bg(hex_rgb(0x48484a)).with_animation(
                     (id_base.clone(), "eq_bar_2"),
                     Animation::new(Duration::from_millis(500))
                         .repeat()
-                        .with_easing(pulsating_between(0.20, 0.90)),
+                        .with_easing(pulsating_between(0.20, 0.90))
+                        .with_max_fps(20.0),
                     |bar, delta| bar.h(px(3.0 + 11.0 * delta)),
                 ),
             )
             .child(
-                div().w(px(2.5)).rounded(px(1.0)).bg(ACCENT_GREEN).with_animation(
+                div().w(px(2.5)).rounded(px(1.5)).bg(ACCENT_INK).with_animation(
                     (id_base, "eq_bar_3"),
                     Animation::new(Duration::from_millis(800))
                         .repeat()
-                        .with_easing(pulsating_between(0.40, 1.0)),
+                        .with_easing(pulsating_between(0.40, 1.0))
+                        .with_max_fps(20.0),
                     |bar, delta| bar.h(px(5.0 + 9.0 * delta)),
                 ),
             )
@@ -184,28 +292,26 @@ pub(crate) fn audio_equalizer(is_playing: bool, id: impl Into<ElementId>) -> Any
             .gap(px(2.0))
             .items_end()
             .h(px(14.0))
-            .child(div().w(px(2.5)).h(px(4.0)).rounded(px(1.0)).bg(ACCENT_GREEN))
-            .child(div().w(px(2.5)).h(px(4.0)).rounded(px(1.0)).bg(ACCENT_GREEN))
-            .child(div().w(px(2.5)).h(px(4.0)).rounded(px(1.0)).bg(ACCENT_GREEN))
+            .child(div().w(px(2.5)).h(px(4.0)).rounded(px(1.5)).bg(ACCENT_INK))
+            .child(div().w(px(2.5)).h(px(4.0)).rounded(px(1.5)).bg(ACCENT_INK))
+            .child(div().w(px(2.5)).h(px(4.0)).rounded(px(1.5)).bg(ACCENT_INK))
             .into_any_element()
     }
 }
 
-/// 构造区块标题组件
 pub(crate) fn title(text: impl Into<SharedString>) -> impl IntoElement {
     div()
-        .text_base()
+        .text_lg()
         .font_weight(FontWeight::BOLD)
         .text_color(TEXT_PRIMARY)
         .child(text.into())
 }
 
-/// 构造居中状态提示组件（支持自定义图标与旋转动效）
 pub(crate) fn notice_with_icon(icon: IconName, text: impl Into<SharedString>) -> AnyElement {
     let is_spinning = matches!(icon, IconName::RefreshCw | IconName::Loader);
     let icon_element = Icon::new(icon)
         .size(px(24.0))
-        .text_color(if is_spinning { ACCENT_GREEN } else { TEXT_MUTED });
+        .text_color(if is_spinning { TEXT_PRIMARY } else { TEXT_MUTED });
     let icon_element = if is_spinning {
         crate::motion::rotating_icon(icon_element, "notice_spinner")
     } else {
@@ -218,88 +324,97 @@ pub(crate) fn notice_with_icon(icon: IconName, text: impl Into<SharedString>) ->
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(10.0))
+        .gap(px(12.0))
         .text_color(TEXT_MUTED)
-        .child(div().p_3().rounded_full().bg(SURFACE_HOVER).child(icon_element))
+        .child(
+            div()
+                .p_3p5()
+                .rounded_full()
+                .bg(GLASS_BG)
+                .border_1()
+                .border_color(GLASS_BORDER)
+                .child(icon_element),
+        )
         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(text.into()))
         .into_any_element()
 }
 
-/// 构造居中状态提示组件
 pub(crate) fn notice(text: impl Into<SharedString>) -> AnyElement {
     notice_with_icon(IconName::Music, text)
 }
 
-/// 黑胶与抽象音符矢量 SVG 源码（高品质专业音乐占位图，零内存分配）
 const VINYL_ART_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
   <circle cx="50" cy="50" r="42" stroke="currentColor" stroke-width="1.8" opacity="0.16" />
   <circle cx="50" cy="50" r="33" stroke="currentColor" stroke-width="1.2" opacity="0.22" />
   <circle cx="50" cy="50" r="24" stroke="currentColor" stroke-width="1.2" opacity="0.16" />
-  <circle cx="50" cy="50" r="16" fill="currentColor" opacity="0.26" />
+  <circle cx="50" cy="50" r="16" fill="currentColor" opacity="0.24" />
   <path d="M 48 37 L 48 55 C 46.5 54 44.5 53.2 42 53.2 C 38 53.2 35 55.6 35 59 C 35 62.4 38 64.8 42 64.8 C 46 64.8 49 62.4 49 59 L 49 42 L 61 38.5 L 61 51 C 59.5 50 57.5 49.2 55 49.2 C 51 49.2 48 51.6 48 55 C 48 58.4 51 60.8 55 60.8 C 59 60.8 62 58.4 62 55 L 62 33 Z" fill="currentColor" opacity="0.88" />
 </svg>"#;
 
-/// 构造专辑封面占位组件（无封面或离线时优雅降级：列表呈精致中性冷银卡片，大图呈唱片黑胶质感）
 pub(crate) fn cover_box(_label: &str, edge: f32) -> AnyElement {
-    let radius = (edge * 0.15).clamp(4.0, 16.0);
+    let radius = (edge * 0.16).clamp(6.0, 16.0);
     let icon_edge = edge * 0.72;
 
     if edge >= 100.0 {
-        // 大图场景（全屏歌词 320px 等）：黑胶唱片质感
         div()
             .w(px(edge))
             .h(px(edge))
             .flex_shrink_0()
             .rounded(px(radius))
-            .bg(hex_rgb(0x181a20))
+            .bg(linear_gradient(
+                135.0,
+                linear_color_stop(hex_rgb(0x2c2c2e), 0.0),
+                linear_color_stop(hex_rgb(0x1c1c1e), 1.0),
+            ))
             .border_1()
-            .border_color(hex_rgb(0x2d323b))
-            .text_color(hex_rgb(0x9ca3af))
-            .shadow_md()
+            .border_color(GLASS_BORDER_STRONG)
+            .text_color(hex_rgb(0xaeaeb2))
+            .shadow_xl()
             .flex()
             .items_center()
             .justify_center()
             .child(svg().data(VINYL_ART_SVG.as_bytes()).size(px(icon_edge)))
             .into_any_element()
     } else {
-        // 紧凑列表场景（40px / 44px / 28px）：与全局浅色层级一致的冷银音符卡片，绝非突兀黑块
         div()
             .w(px(edge))
             .h(px(edge))
             .flex_shrink_0()
             .rounded(px(radius))
-            .bg(hex_rgb(0xf1f3f5))
+            .bg(GLASS_BG)
             .border_1()
-            .border_color(hex_rgb(0xe2e4e8))
-            .text_color(hex_rgb(0x94a3b8))
+            .border_color(GLASS_BORDER)
+            .text_color(TEXT_FAINT)
             .flex()
             .items_center()
             .justify_center()
-            .child(Icon::new(IconName::Music).size(px((edge * 0.45).clamp(12.0, 24.0))))
+            .child(Icon::new(IconName::Music).size(px((edge * 0.44).clamp(12.0, 24.0))))
             .into_any_element()
     }
 }
 
-/// 构造歌曲封面组件（有网络封面图时展示高清圆角封面，无封面或加载失败时优雅降级）
-pub(crate) fn song_cover(cover_url: &str, title: &str, edge: f32) -> AnyElement {
-    let radius = (edge * 0.15).clamp(4.0, 16.0);
-    let title_owned = title.to_owned();
+pub(crate) fn song_cover(cover_url: &SharedUri, title: &str, edge: f32) -> AnyElement {
+    let radius = (edge * 0.16).clamp(6.0, 16.0);
     let trimmed = cover_url.trim();
     if trimmed.is_empty() {
         return cover_box(title, edge);
     }
+    let uri = if trimmed.len() == cover_url.len() {
+        cover_url.clone()
+    } else {
+        SharedUri::from(trimmed)
+    };
 
-    img(trimmed.to_owned())
+    img(uri)
         .w(px(edge))
         .h(px(edge))
         .flex_shrink_0()
         .rounded(px(radius))
         .object_fit(ObjectFit::Cover)
-        .with_fallback(move || cover_box(&title_owned, edge))
+        .with_fallback(move || cover_box("", edge))
         .into_any_element()
 }
 
-/// 拦截底层 raw 报错，转换为对用户友好的提示文案
 pub(crate) fn friendly_error_message(error: &str) -> String {
     let lower = error.to_lowercase();
     if error.contains("297002") {
