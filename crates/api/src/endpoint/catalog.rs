@@ -30,8 +30,7 @@ pub async fn fm_classes(api: &Api) -> Result<Vec<StationClass>> {
         .header("x-router", FM_ROUTER);
     let value = api.call_shared(spec, Freshness::CATALOG).await?;
     Ok(codec::find_array(&value, &["class_list", "classlist", "list"])
-        .map(|items| items.iter().filter_map(StationClass::from_value).collect())
-        .unwrap_or_default())
+        .map_or_default(|items| items.iter().filter_map(StationClass::from_value).collect()))
 }
 
 pub async fn fm_recommend(api: &Api) -> Result<Vec<Station>> {
@@ -54,8 +53,7 @@ pub async fn fm_recommend(api: &Api) -> Result<Vec<Station>> {
         .header("x-router", FM_ROUTER);
     let value = api.call_shared(spec, Freshness::CATALOG).await?;
     Ok(codec::find_array(&value, &["fm_list", "fmlist", "list", "data"])
-        .map(|items| items.iter().filter_map(Station::from_value).collect())
-        .unwrap_or_default())
+        .map_or_default(|items| items.iter().filter_map(Station::from_value).collect()))
 }
 
 pub async fn fm_songs(api: &Api, fmid: &str, fmtype: u32, offset: i64, size: u32) -> Result<Vec<Song>> {
@@ -91,9 +89,7 @@ pub async fn fm_songs(api: &Api, fmid: &str, fmtype: u32, offset: i64, size: u32
         .header("x-router", FM_ROUTER)
         .header("Content-Type", "application/json");
     let value = api.call_shared(spec, Freshness::CATALOG).await?;
-    Ok(codec::find_array(&value, &["songs", "song_list"])
-        .map(|items| Song::list_from(items))
-        .unwrap_or_default())
+    Ok(codec::find_array(&value, &["songs", "song_list"]).map_or_default(|items| Song::list_from(items)))
 }
 
 #[cfg(test)]

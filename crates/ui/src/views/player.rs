@@ -5,20 +5,19 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
-use gpui_kit::component::{Disableable as _, Icon, Side, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use lyra_api::model::Song;
 use lyra_audio::{Snapshot, State};
 
 use crate::bridge::{Backend, Msg, Nav};
-use crate::format::{QUALITY_CHOICES, format_duration, progress_percent};
+use crate::format::{format_duration, progress_percent};
 use crate::shell::AppShell;
 use crate::theme::{
-    ACCENT_INK, APPLE_RED, ERROR, ERROR_BG, GLASS_BG, GLASS_BG_HOVER, GLASS_BORDER, ON_PRIMARY, PRIMARY, PRIMARY_HOVER,
-    SURFACE, TEXT_FAINT, TEXT_MUTED, TEXT_PRIMARY, badge, hex_rgb, quality_badge, quality_tier_badge, song_cover,
+    ActiveLyraTheme as _, LyraTheme, RADIUS_MD, RADIUS_SM, badge, quality_badge_themed, song_cover_themed,
 };
 use crate::views::tracks::{TrackRow, build_rows, build_rows_from};
 
@@ -63,11 +62,11 @@ const HEART_FILLED_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" view
   <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
 </svg>"#;
 
-fn play_pause_icon(playing: bool) -> AnyElement {
+fn play_pause_icon(playing: bool, color: Rgba) -> AnyElement {
     svg()
         .data(if playing { PAUSE_MORPH_SVG } else { PLAY_MORPH_SVG })
         .size(px(16.0))
-        .text_color(ON_PRIMARY)
+        .text_color(color)
         .into_any_element()
 }
 
@@ -750,18 +749,19 @@ impl Render for PlayerBar {
         }
         let vol_text = self.vol_text.clone();
 
+        let t = cx.lyra();
         h_flex()
-            .h(px(74.0))
+            .h(px(80.0))
             .w_full()
             .px_5()
             .gap(px(16.0))
-            .bg(SURFACE)
+            .bg(t.canvas)
             .border_t_1()
-            .border_color(GLASS_BORDER)
+            .border_color(t.border_subtle)
             .items_center()
             .child(
                 h_flex()
-                    .w(px(250.0))
+                    .w(px(260.0))
                     .min_w(px(0.0))
                     .gap(px(12.0))
                     .items_center()
@@ -781,27 +781,25 @@ impl Render for PlayerBar {
                                     })
                                     .ok();
                             })
-                            .hover(|s| s.opacity(0.85))
+                            .hover(|s| s.opacity(0.86))
                             .child(if has_song {
                                 div()
-                                    .rounded(px(9.0))
-                                    .border_1()
-                                    .border_color(GLASS_BORDER)
+                                    .rounded(px(RADIUS_MD))
                                     .overflow_hidden()
-                                    .shadow_md()
-                                    .child(song_cover(&self.cover, self.title.as_ref(), 44.0))
+                                    .shadow_sm()
+                                    .child(song_cover_themed(&self.cover, self.title.as_ref(), 46.0, t))
                                     .into_any_element()
                             } else {
                                 div()
-                                    .size(px(44.0))
-                                    .rounded(px(10.0))
-                                    .bg(GLASS_BG)
+                                    .size(px(46.0))
+                                    .rounded(px(RADIUS_MD))
+                                    .bg(t.surface_subtle)
                                     .border_1()
-                                    .border_color(GLASS_BORDER)
+                                    .border_color(t.border_subtle)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(Icon::new(IconName::Music).size(px(20.0)).text_color(TEXT_FAINT))
+                                    .child(Icon::new(IconName::Music).size(px(18.0)).text_color(t.text_faint))
                                     .into_any_element()
                             }),
                     )
@@ -809,6 +807,7 @@ impl Render for PlayerBar {
                         v_flex()
                             .flex_1()
                             .min_w(px(0.0))
+                            .justify_center()
                             .gap(px(2.0))
                             .child(
                                 h_flex()
@@ -816,38 +815,46 @@ impl Render for PlayerBar {
                                     .items_center()
                                     .child(
                                         div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(TEXT_PRIMARY)
+                                            .text_size(px(13.5))
+                                            .font_weight(if has_song {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::MEDIUM
+                                            })
+                                            .text_color(if has_song { t.text_primary } else { t.text_muted })
                                             .truncate()
                                             .child(self.title.clone()),
                                     )
-                                    .when(quality_badge_label.is_some(), |this| {
-                                        this.child(quality_badge(quality_badge_label.unwrap_or_default()))
+                                    .when_some(quality_badge_label, |this, label| {
+                                        this.child(quality_badge_themed(label, t))
                                     }),
                             )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(TEXT_MUTED)
-                                    .truncate()
-                                    .child(self.singer.clone()),
-                            ),
+                            .when(has_song && !self.singer.is_empty(), |this| {
+                                this.child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(t.text_muted)
+                                        .truncate()
+                                        .child(self.singer.clone()),
+                                )
+                            }),
                     )
-                    .child(
-                        div()
-                            .id("player_like")
-                            .role(Role::Button)
-                            .w(px(28.0))
-                            .h(px(28.0))
-                            .flex_shrink_0()
-                            .rounded(px(8.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(has_song, |this| {
-                                let player_model = self.player.clone();
-                                this.cursor_pointer().hover(|s| s.bg(GLASS_BG_HOVER)).on_click(
+                    .when(has_song, |this| {
+                        this.child(
+                            div()
+                                .id("player_like")
+                                .role(Role::Button)
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .flex_shrink_0()
+                                .rounded(px(RADIUS_MD))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(t.surface_hover))
+                                .on_click({
+                                    let player_model = self.player.clone();
                                     move |_event, _window, cx| {
                                         let Some(song) = like_queue.get(current_index) else {
                                             return;
@@ -887,41 +894,40 @@ impl Render for PlayerBar {
                                                 Msg::Liked(app.like(&song).await.map_err(|error| error.to_string()))
                                             });
                                         }
-                                    },
-                                )
-                            })
-                            .when(!has_song, gpui_kit::Styled::cursor_default)
-                            .child(if is_current_liked {
-                                svg()
-                                    .data(HEART_FILLED_SVG)
-                                    .size(px(15.0))
-                                    .text_color(APPLE_RED)
-                                    .into_any_element()
-                            } else {
-                                Icon::new(IconName::Heart)
-                                    .size(px(15.0))
-                                    .text_color(if has_song { TEXT_MUTED } else { TEXT_FAINT })
-                                    .into_any_element()
-                            }),
-                    )
-                    .child(
-                        Button::new("player_add_to")
-                            .ghost()
-                            .small()
-                            .icon(IconName::ListPlus)
-                            .tooltip("添加到歌单")
-                            .when(has_song, |this| {
-                                let shell = self.shell.clone();
-                                let queue = queue.clone();
-                                this.on_click(move |_event, _window, cx| {
-                                    let Some(song) = queue.get(current_index) else {
-                                        return;
-                                    };
-                                    let songs = vec![song.clone()];
-                                    shell.update(cx, |shell, cx| shell.open_add_to(songs, cx)).ok();
+                                    }
                                 })
-                            }),
-                    ),
+                                .child(if is_current_liked {
+                                    svg()
+                                        .data(HEART_FILLED_SVG)
+                                        .size(px(15.0))
+                                        .text_color(t.heart)
+                                        .into_any_element()
+                                } else {
+                                    Icon::new(IconName::Heart)
+                                        .size(px(15.0))
+                                        .text_color(t.text_muted)
+                                        .into_any_element()
+                                }),
+                        )
+                        .child(
+                            Button::new("player_add_to")
+                                .ghost()
+                                .small()
+                                .icon(IconName::ListPlus)
+                                .tooltip("添加到歌单")
+                                .on_click({
+                                    let shell = self.shell.clone();
+                                    let queue = queue.clone();
+                                    move |_event, _window, cx| {
+                                        let Some(song) = queue.get(current_index) else {
+                                            return;
+                                        };
+                                        let songs = vec![song.clone()];
+                                        shell.update(cx, |shell, cx| shell.open_add_to(songs, cx)).ok();
+                                    }
+                                }),
+                        )
+                    }),
             )
             .child(
                 v_flex()
@@ -930,7 +936,7 @@ impl Render for PlayerBar {
                     .h_full()
                     .items_center()
                     .justify_center()
-                    .gap(px(2.0))
+                    .gap(px(4.0))
                     .child(
                         h_flex()
                             .h(px(38.0))
@@ -972,12 +978,12 @@ impl Render for PlayerBar {
                                     .id("toggle_play_btn")
                                     .role(Role::Button)
                                     .cursor_pointer()
-                                    .w(px(38.0))
-                                    .h(px(38.0))
+                                    .w(px(36.0))
+                                    .h(px(36.0))
                                     .rounded_full()
-                                    .bg(PRIMARY)
-                                    .hover(|s| s.bg(PRIMARY_HOVER))
-                                    .active(|s| s.bg(hex_rgb(0x434e4a)))
+                                    .bg(t.primary)
+                                    .hover(move |s| s.bg(t.primary_hover))
+                                    .active(move |s| s.bg(t.primary_active))
                                     .shadow_sm()
                                     .flex()
                                     .items_center()
@@ -993,9 +999,9 @@ impl Render for PlayerBar {
                                             .with_easing(crate::motion::apple_damping_spring()),
                                         |btn, delta| {
                                             let s = if delta < 0.5 {
-                                                38.0 - 2.4 * (delta * 2.0)
+                                                36.0 - 2.2 * (delta * 2.0)
                                             } else {
-                                                35.6 + 2.4 * ((delta - 0.5) * 2.0)
+                                                33.8 + 2.2 * ((delta - 0.5) * 2.0)
                                             };
                                             btn.w(px(s)).h(px(s))
                                         },
@@ -1008,7 +1014,7 @@ impl Render for PlayerBar {
                                                     .with_easing(crate::motion::apple_damping_spring()),
                                                 |icon, delta| icon.opacity(0.70 + 0.30 * delta),
                                             )
-                                            .child(play_pause_icon(self.playing)),
+                                            .child(play_pause_icon(self.playing, t.on_primary)),
                                     ),
                             )
                             .child(
@@ -1024,16 +1030,16 @@ impl Render for PlayerBar {
                     )
                     .child(
                         h_flex()
-                            .h(px(20.0))
+                            .h(px(18.0))
                             .w_full()
                             .gap(px(8.0))
                             .items_center()
                             .child(
                                 div()
                                     .w(px(38.0))
-                                    .text_xs()
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::NORMAL)
-                                    .text_color(TEXT_FAINT)
+                                    .text_color(t.text_faint)
                                     .text_right()
                                     .child(position_text),
                             )
@@ -1042,7 +1048,7 @@ impl Render for PlayerBar {
                                     .id("progress_scrub_wrap")
                                     .flex_1()
                                     .min_w(px(0.0))
-                                    .h(px(20.0))
+                                    .h(px(18.0))
                                     .flex()
                                     .items_center()
                                     .relative()
@@ -1070,7 +1076,7 @@ impl Render for PlayerBar {
                                             }))
                                     })
                                     .when(!has_song, |this| {
-                                        this.child(div().w_full().h(px(2.5)).rounded_full().bg(hex_rgb(0xe5e5ea)))
+                                        this.child(div().w_full().h(px(3.0)).rounded_full().bg(t.track_bg))
                                     })
                                     .when(has_song && !self.progress_hovered && !self.dragging, |this| {
                                         this.child(
@@ -1078,7 +1084,7 @@ impl Render for PlayerBar {
                                                 .w_full()
                                                 .h(px(3.0))
                                                 .rounded_full()
-                                                .bg(hex_rgb(0xdcdce2))
+                                                .bg(t.track_bg)
                                                 .relative()
                                                 .child(
                                                     div()
@@ -1087,7 +1093,7 @@ impl Render for PlayerBar {
                                                         .top(px(0.0))
                                                         .h_full()
                                                         .rounded_full()
-                                                        .bg(ACCENT_INK)
+                                                        .bg(t.primary)
                                                         .w(relative(played_ratio)),
                                                 )
                                                 .child(
@@ -1098,17 +1104,14 @@ impl Render for PlayerBar {
                                                         .ml(px(-4.0))
                                                         .size(px(8.0))
                                                         .rounded_full()
-                                                        .bg(ACCENT_INK)
+                                                        .bg(t.primary)
                                                         .shadow_xs(),
                                                 ),
                                         )
                                     })
                                     .when(has_song && (self.progress_hovered || self.dragging), |this| {
                                         this.child(
-                                            Slider::new(&self.progress)
-                                                .w_full()
-                                                .bg(ACCENT_INK)
-                                                .text_color(ACCENT_INK),
+                                            Slider::new(&self.progress).w_full().bg(t.primary).text_color(t.primary),
                                         )
                                         .when_some(
                                             self.hover_scrub_ratio,
@@ -1123,11 +1126,11 @@ impl Render for PlayerBar {
                                                         .left(px((self.hover_scrub_x - 18.0).max(0.0)))
                                                         .px_2()
                                                         .py(px(2.0))
-                                                        .rounded(px(6.0))
-                                                        .bg(PRIMARY)
+                                                        .rounded(px(RADIUS_SM))
+                                                        .bg(t.primary)
                                                         .shadow_md()
-                                                        .text_color(ON_PRIMARY)
-                                                        .text_size(px(10.5))
+                                                        .text_color(t.on_primary)
+                                                        .text_size(px(11.0))
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .child(format_duration(scrub_ms)),
                                                 )
@@ -1138,9 +1141,9 @@ impl Render for PlayerBar {
                             .child(
                                 div()
                                     .w(px(38.0))
-                                    .text_xs()
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::NORMAL)
-                                    .text_color(TEXT_FAINT)
+                                    .text_color(t.text_faint)
                                     .child(self.duration_text.clone()),
                             ),
                     ),
@@ -1151,7 +1154,9 @@ impl Render for PlayerBar {
                     .justify_end()
                     .items_center()
                     .gap(px(8.0))
-                    .when(!has_engine, |this| this.child(badge("无音频设备", ERROR_BG, ERROR)))
+                    .when(!has_engine, |this| {
+                        this.child(badge("无音频设备", t.danger_bg, t.danger))
+                    })
                     .child(
                         h_flex()
                             .id("vol_control_wrapper")
@@ -1226,8 +1231,8 @@ impl Render for PlayerBar {
                                     .child(
                                         Slider::new(&self.volume)
                                             .w_full()
-                                            .bg(hex_rgb(0xdcdce2))
-                                            .text_color(hex_rgb(0x8e8e93)),
+                                            .bg(t.track_bg)
+                                            .text_color(t.text_muted),
                                     )
                                     .when(self.volume_hovered || self.volume_dragging, |this| {
                                         let knob = VOLUME_TRACK_WIDTH * (vol_num as f32 / 100.0);
@@ -1238,12 +1243,12 @@ impl Render for PlayerBar {
                                                 .left(px((knob - 14.0).clamp(0.0, VOLUME_TRACK_WIDTH - 30.0)))
                                                 .px_2()
                                                 .py(px(2.0))
-                                                .rounded(px(6.0))
-                                                .bg(PRIMARY)
+                                                .rounded(px(RADIUS_SM))
+                                                .bg(t.primary)
                                                 .shadow_md()
-                                                .text_color(ON_PRIMARY)
-                                                .text_size(px(10.5))
-                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(t.on_primary)
+                                                .text_size(px(11.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
                                                 .child(vol_text.clone()),
                                         )
                                     }),
@@ -1253,67 +1258,98 @@ impl Render for PlayerBar {
                                     .w(px(32.0))
                                     .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if is_muted { TEXT_FAINT } else { TEXT_MUTED })
+                                    .text_color(if is_muted { t.text_faint } else { t.text_muted })
                                     .child(vol_text),
                             ),
                     )
                     .child({
                         let player_bar = cx.entity().downgrade();
-                        Button::new("quality_toggle")
-                            .ghost()
-                            .small()
-                            .label(quality_short(&quality_pref))
-                            .dropdown_caret(true)
-                            .tooltip("选择音质")
-                            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _window, _cx| {
-                                let mut menu = menu.check_side(Side::Right).min_w(px(196.0));
-                                for (id, _label) in QUALITY_CHOICES.iter().copied() {
-                                    let active = quality_pref == id;
+                        let current_pref = quality_pref.clone();
+                        Popover::new("quality_popover")
+                            .anchor(Anchor::BottomRight)
+                            .offset(px(8.0))
+                            .appearance(false)
+                            .trigger(
+                                Button::new("quality_toggle")
+                                    .ghost()
+                                    .small()
+                                    .label(quality_short(&quality_pref))
+                                    .dropdown_caret(true)
+                                    .tooltip("选择播放音质"),
+                            )
+                            .content(move |_state, _window, cx| {
+                                const OPTIONS: &[(&str, &str, &str)] = &[
+                                    ("high", "高解析度", "Hi-Res"),
+                                    ("flac", "无损音质", "FLAC"),
+                                    ("320", "高品质", "320K"),
+                                    ("128", "标准音质", "128K"),
+                                ];
+                                let pt: LyraTheme = cx.lyra();
+                                let mut list = v_flex()
+                                    .w(px(216.0))
+                                    .p(px(5.0))
+                                    .gap(px(2.0))
+                                    .rounded(px(10.0))
+                                    .bg(pt.modal_bg)
+                                    .border_1()
+                                    .border_color(pt.border)
+                                    .shadow_xl();
+
+                                for (idx, (id, label, spec)) in OPTIONS.iter().copied().enumerate() {
+                                    let active = current_pref == id;
                                     let player_bar = player_bar.clone();
-                                    let (title, desc) = match id {
-                                        "128" => ("标准音质", "128K"),
-                                        "320" => ("高品质", "320K"),
-                                        "flac" => ("无损音质", "FLAC"),
-                                        _ => ("高解析度", "Hi-Res"),
-                                    };
-                                    menu = menu.item(
-                                        PopupMenuItem::element(move |_window, _cx| {
-                                            h_flex()
-                                                .flex_1()
-                                                .items_center()
-                                                .gap(px(8.0))
-                                                .py(px(3.0))
-                                                .child(quality_tier_badge(id))
-                                                .child(
-                                                    h_flex()
-                                                        .flex_1()
-                                                        .items_center()
-                                                        .gap(px(6.0))
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(12.0))
-                                                                .font_weight(FontWeight::SEMIBOLD)
-                                                                .text_color(TEXT_PRIMARY)
-                                                                .child(title),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(10.0))
-                                                                .text_color(TEXT_MUTED)
-                                                                .child(desc),
-                                                        ),
-                                                )
-                                                .into_any_element()
-                                        })
-                                        .checked(active)
-                                        .on_click(
-                                            move |_event, _window, cx| {
+                                    list = list.child(
+                                        h_flex()
+                                            .id(("quality_opt", idx))
+                                            .role(Role::Button)
+                                            .cursor_pointer()
+                                            .w_full()
+                                            .h(px(34.0))
+                                            .px(px(10.0))
+                                            .rounded(px(RADIUS_SM))
+                                            .items_center()
+                                            .gap(px(10.0))
+                                            .when(active, |s| s.bg(pt.surface_active))
+                                            .when(!active, |s| s.hover(move |h| h.bg(pt.surface_subtle)))
+                                            .on_click(cx.listener(move |state, _event, window, cx| {
                                                 player_bar.update(cx, |this, cx| this.choose_quality(id, cx)).ok();
-                                            },
-                                        ),
+                                                state.dismiss(window, cx);
+                                            }))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .text_size(px(12.5))
+                                                    .font_weight(if active {
+                                                        FontWeight::SEMIBOLD
+                                                    } else {
+                                                        FontWeight::NORMAL
+                                                    })
+                                                    .text_color(if active {
+                                                        pt.text_primary
+                                                    } else {
+                                                        pt.text_secondary
+                                                    })
+                                                    .child(label),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(if active { pt.text_secondary } else { pt.text_faint })
+                                                    .child(spec),
+                                            )
+                                            .child(div().w(px(14.0)).flex().items_center().justify_end().when(
+                                                active,
+                                                |this| {
+                                                    this.child(
+                                                        Icon::new(IconName::Check).size(px(13.0)).text_color(pt.accent),
+                                                    )
+                                                },
+                                            )),
                                     );
                                 }
-                                menu
+                                list
                             })
                     })
                     .child(

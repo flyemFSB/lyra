@@ -3,11 +3,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{
-    Disableable as _, Icon, Sizable as _, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list,
-};
+use gpui_kit::component::{Icon, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use lyra_api::model::{Playlist, Song};
@@ -15,9 +12,8 @@ use lyra_api::model::{Playlist, Song};
 use crate::bridge::{Backend, Msg};
 use crate::shell::AppShell;
 use crate::theme::{
-    APPLE_RED, GLASS_ACTIVE_BG, GLASS_BG_SUBTLE, GLASS_BORDER_STRONG, GLASS_BORDER_SUBTLE, TEXT_FAINT, TEXT_MUTED,
-    TEXT_ON_SURFACE, TEXT_PRIMARY, badge, friendly_error_message, ghost_pill_button, hex_rgb, notice_with_icon,
-    primary_pill_button, row_sizes, song_cover,
+    ActionVariant, ActiveLyraTheme as _, RADIUS_LG, action_button, badge, friendly_error_message, hex_rgb, hex_rgba,
+    notice_with_icon_themed, row_sizes, song_cover_themed, white_alpha,
 };
 use crate::views::player::PlayerModel;
 use crate::views::tracks::{
@@ -302,6 +298,7 @@ impl PlaylistsView {
     }
 
     fn track_area(&self, cx: &Context<Self>) -> AnyElement {
+        let t = cx.lyra();
         let selected_liked = self
             .selected
             .and_then(|idx| self.playlists.get(idx))
@@ -314,22 +311,42 @@ impl PlaylistsView {
             .map_or(self.songs.len(), |p| p.count as usize);
 
         let cover_element = if is_liked {
+            let (grad_start, grad_end, badge_bg) = if t.dark {
+                (hex_rgb(0x4c1d2c), hex_rgb(0x2d131d), white_alpha(0.14))
+            } else {
+                (hex_rgb(0xffe4e8), hex_rgb(0xfecdd3), white_alpha(0.88))
+            };
             div()
-                .size(px(160.0))
+                .size(px(148.0))
                 .flex_shrink_0()
-                .rounded(px(16.0))
+                .rounded(px(RADIUS_LG))
                 .bg(linear_gradient(
                     135.0,
-                    linear_color_stop(hex_rgb(0xfff1f2), 0.0),
-                    linear_color_stop(hex_rgb(0xffe4e6), 1.0),
+                    linear_color_stop(grad_start, 0.0),
+                    linear_color_stop(grad_end, 1.0),
                 ))
                 .border_1()
-                .border_color(hex_rgb(0xfecdd3))
+                .border_color(t.cover_ring)
                 .shadow_md()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(IconName::Heart).size(px(62.0)).text_color(APPLE_RED))
+                .child(
+                    div()
+                        .size(px(64.0))
+                        .rounded_full()
+                        .bg(badge_bg)
+                        .shadow_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            svg()
+                                .data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" /></svg>"#.as_slice())
+                                .size(px(28.0))
+                                .text_color(t.heart),
+                        ),
+                )
                 .into_any_element()
         } else {
             let first_cover = self
@@ -337,14 +354,12 @@ impl PlaylistsView {
                 .first()
                 .map_or_else(SharedUri::default, |s| SharedUri::from(s.cover_at(400)));
             div()
-                .size(px(160.0))
+                .size(px(148.0))
                 .flex_shrink_0()
-                .rounded(px(16.0))
-                .border_1()
-                .border_color(GLASS_BORDER_STRONG)
-                .shadow_2xl()
+                .rounded(px(RADIUS_LG))
+                .shadow_lg()
                 .overflow_hidden()
-                .child(song_cover(&first_cover, self.heading.as_ref(), 160.0))
+                .child(song_cover_themed(&first_cover, self.heading.as_ref(), 148.0, t))
                 .into_any_element()
         };
 
@@ -355,14 +370,26 @@ impl PlaylistsView {
         let has_songs = !self.songs.is_empty();
         let batch = self.batch;
         let checked_count = self.checked.len();
+        let header_bg = if t.dark {
+            linear_gradient(
+                180.0,
+                linear_color_stop(hex_rgba(0xffffff, 0.03), 0.0),
+                linear_color_stop(t.surface, 1.0),
+            )
+        } else {
+            linear_gradient(
+                180.0,
+                linear_color_stop(t.surface_subtle, 0.0),
+                linear_color_stop(t.surface, 1.0),
+            )
+        };
         let header = h_flex()
             .w_full()
-            .p_6()
+            .px_6()
+            .py_5()
             .gap(px(24.0))
             .items_end()
-            .bg(GLASS_BG_SUBTLE)
-            .border_b_1()
-            .border_color(GLASS_BORDER_SUBTLE)
+            .bg(header_bg)
             .child(cover_element)
             .child(
                 v_flex()
@@ -370,16 +397,11 @@ impl PlaylistsView {
                     .min_w(px(0.0))
                     .gap(px(8.0))
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(badge("歌单", GLASS_ACTIVE_BG, TEXT_ON_SURFACE)),
-                    )
-                    .child(
                         div()
-                            .text_size(px(28.0))
+                            .text_size(px(26.0))
+                            .line_height(relative(1.18))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(TEXT_PRIMARY)
+                            .text_color(t.text_primary)
                             .truncate()
                             .child(self.heading.clone()),
                     )
@@ -387,38 +409,41 @@ impl PlaylistsView {
                         h_flex()
                             .gap(px(8.0))
                             .items_center()
-                            .text_xs()
-                            .text_color(TEXT_MUTED)
+                            .text_size(px(12.0))
+                            .text_color(t.text_muted)
                             .child(
                                 div()
-                                    .size(px(22.0))
+                                    .size(px(20.0))
                                     .rounded_full()
-                                    .bg(GLASS_ACTIVE_BG)
+                                    .bg(t.surface_active)
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(Icon::new(IconName::User).size(px(12.0)).text_color(TEXT_ON_SURFACE)),
+                                    .child(Icon::new(IconName::User).size(px(11.0)).text_color(t.text_secondary)),
                             )
                             .child(
                                 div()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(TEXT_ON_SURFACE)
+                                    .text_color(t.text_secondary)
                                     .child(self.username.clone()),
                             )
-                            .child(div().text_color(TEXT_FAINT).child("·"))
+                            .child(div().text_color(t.text_faint).child("·"))
                             .child(div().child(meta_count_text)),
                     )
                     .child(
                         div().relative().pt_2().child(
                             h_flex()
-                                .gap(px(10.0))
+                                .gap(px(8.0))
                                 .items_center()
+                                .flex_wrap()
                                 .child(
-                                    primary_pill_button(
+                                    action_button(
                                         "playlist_play_all",
+                                        ActionVariant::Primary,
                                         Some(IconName::Play),
                                         "播放全部",
                                         !has_songs,
+                                        t,
                                     )
                                     .when(has_songs, |this| {
                                         this.on_click(move |_event, _window, cx| {
@@ -432,11 +457,13 @@ impl PlaylistsView {
                                 )
                                 .when(!batch, |this| {
                                     this.child(
-                                        ghost_pill_button(
+                                        action_button(
                                             "playlist_batch",
+                                            ActionVariant::Secondary,
                                             Some(IconName::ListChecks),
                                             "批量操作",
                                             !has_songs,
+                                            t,
                                         )
                                         .when(has_songs, |btn| {
                                             btn.on_click(cx.listener(|view, _event, _window, cx| {
@@ -448,55 +475,72 @@ impl PlaylistsView {
                                 .when(batch, |this| {
                                     this.child(badge(
                                         format!("已选 {checked_count} 首"),
-                                        GLASS_ACTIVE_BG,
-                                        TEXT_ON_SURFACE,
+                                        t.surface_active,
+                                        t.text_secondary,
                                     ))
                                     .child(
-                                        Button::new("playlist_check_all")
-                                            .ghost()
-                                            .small()
-                                            .icon(IconName::ListChecks)
-                                            .label("全选")
-                                            .tooltip("勾选当前已加载的全部歌曲")
-                                            .on_click(cx.listener(|view, _event, _window, cx| {
+                                        action_button(
+                                            "playlist_check_all",
+                                            ActionVariant::Ghost,
+                                            Some(IconName::ListChecks),
+                                            "全选",
+                                            false,
+                                            t,
+                                        )
+                                        .on_click(cx.listener(
+                                            |view, _event, _window, cx| {
                                                 view.check_all(cx);
-                                            })),
+                                            },
+                                        )),
                                     )
                                     .child(
-                                        Button::new("playlist_batch_add")
-                                            .secondary()
-                                            .small()
-                                            .icon(IconName::ListPlus)
-                                            .label("添加到歌单")
-                                            .disabled(checked_count == 0)
-                                            .on_click(cx.listener(|view, _event, _window, cx| {
+                                        action_button(
+                                            "playlist_batch_add",
+                                            ActionVariant::Secondary,
+                                            Some(IconName::ListPlus),
+                                            "添加到歌单",
+                                            checked_count == 0,
+                                            t,
+                                        )
+                                        .when(checked_count > 0, |btn| {
+                                            btn.on_click(cx.listener(|view, _event, _window, cx| {
                                                 let songs = view.checked_songs();
                                                 if songs.is_empty() {
                                                     return;
                                                 }
                                                 view.shell.update(cx, |shell, cx| shell.open_add_to(songs, cx)).ok();
-                                            })),
+                                            }))
+                                        }),
                                     )
                                     .child(
-                                        Button::new("playlist_batch_remove")
-                                            .danger()
-                                            .small()
-                                            .icon(IconName::Trash)
-                                            .label("移除所选")
-                                            .disabled(checked_count == 0)
-                                            .on_click(cx.listener(|view, _event, _window, cx| {
+                                        action_button(
+                                            "playlist_batch_remove",
+                                            ActionVariant::SubtleDanger,
+                                            Some(IconName::Trash),
+                                            "移除所选",
+                                            checked_count == 0,
+                                            t,
+                                        )
+                                        .when(checked_count > 0, |btn| {
+                                            btn.on_click(cx.listener(|view, _event, _window, cx| {
                                                 view.remove_checked(cx);
-                                            })),
+                                            }))
+                                        }),
                                     )
                                     .child(
-                                        Button::new("playlist_batch_exit")
-                                            .ghost()
-                                            .small()
-                                            .icon(IconName::X)
-                                            .label("退出批量")
-                                            .on_click(cx.listener(|view, _event, _window, cx| {
+                                        action_button(
+                                            "playlist_batch_exit",
+                                            ActionVariant::Ghost,
+                                            Some(IconName::X),
+                                            "完成",
+                                            false,
+                                            t,
+                                        )
+                                        .on_click(cx.listener(
+                                            |view, _event, _window, cx| {
                                                 view.toggle_batch(cx);
-                                            })),
+                                            },
+                                        )),
                                     )
                                 }),
                         ),
@@ -504,9 +548,9 @@ impl PlaylistsView {
                     .when(batch, |this| {
                         this.child(
                             div()
-                                .text_size(px(11.0))
-                                .text_color(TEXT_FAINT)
-                                .child("单击任意歌曲勾选/取消，双击仍可直接播放"),
+                                .text_size(px(11.5))
+                                .text_color(t.text_faint)
+                                .child("单击歌曲勾选或取消，完成后点击「添加到歌单」或「移除所选」"),
                         )
                     }),
             );
@@ -514,11 +558,11 @@ impl PlaylistsView {
         let listid = self.listid.as_deref().map(SharedString::from);
 
         let body = if self.loading_tracks && self.songs.is_empty() {
-            notice_with_icon(IconName::RefreshCw, "正在加载曲目…")
+            notice_with_icon_themed(IconName::RefreshCw, "正在加载曲目…", t)
         } else if let Some(error) = &self.error {
-            notice_with_icon(IconName::CircleAlert, error.clone())
+            notice_with_icon_themed(IconName::CircleAlert, error.clone(), t)
         } else if self.songs.is_empty() {
-            notice_with_icon(IconName::ListMusic, "此歌单暂无曲目")
+            notice_with_icon_themed(IconName::ListMusic, "此歌单暂无曲目", t)
         } else {
             let this = cx.entity();
             let sizes = self.sizes.clone();
@@ -538,6 +582,7 @@ impl PlaylistsView {
                 sizes,
                 move |view, range, _window, cx| {
                     let app: &App = cx;
+                    let row_theme = app.lyra();
                     let (cur_hash, is_playing) = current_play_state(&view.player, app);
                     let on_select = batch_select.clone();
                     range
@@ -561,6 +606,7 @@ impl PlaylistsView {
                                     qualities: &qualities,
                                     checked: batch.then_some(checked.as_ref()),
                                     in_liked: selected_liked,
+                                    theme: row_theme,
                                 },
                                 listid.as_ref(),
                                 is_current,
@@ -577,13 +623,13 @@ impl PlaylistsView {
         v_flex()
             .size_full()
             .child(header)
-            .child(table_header())
+            .child(table_header(t))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h(px(0.0))
-                    .px_2()
+                    .px_3()
                     .py_1()
                     .vertical_scrollbar(&self.scroll_handle)
                     .child(body),

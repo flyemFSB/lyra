@@ -28,8 +28,7 @@ pub async fn playlists(api: &Api) -> Result<Vec<Playlist>> {
 
     let value = api.call_shared(spec, Freshness::PLAYLIST).await?;
     Ok(codec::find_array(&value, &["info", "info_list", "list", "playlists"])
-        .map(|items| items.iter().filter_map(Playlist::from_value).collect())
-        .unwrap_or_default())
+        .map_or_default(|items| items.iter().filter_map(Playlist::from_value).collect()))
 }
 
 pub async fn playlist_tracks(api: &Api, global_collection_id: &str, page: u32, pagesize: u32) -> Result<Page<Song>> {
@@ -47,8 +46,7 @@ pub async fn playlist_tracks(api: &Api, global_collection_id: &str, page: u32, p
 
     let value = api.call_shared(spec, Freshness::PLAYLIST).await?;
     let songs = codec::find_array(&value, &["songs", "song_list", "info", "list"])
-        .map(|items| Song::list_from(items))
-        .unwrap_or_default();
+        .map_or_default(|items| Song::list_from(items));
     let total = codec::pick_i64_paths(&value, &[&["data", "count"], &["data", "total"], &["count"]]);
     let loaded = begin_idx.saturating_add(songs.len() as u64);
     let has_next = if total > 0 {

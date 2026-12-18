@@ -2,6 +2,10 @@ use gpui_kit::{Hsla, hsla};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct AlbumPalette {
+    pub(crate) hue_primary: f32,
+    pub(crate) sat_primary: f32,
+    pub(crate) hue_secondary: f32,
+    pub(crate) sat_secondary: f32,
     pub(crate) primary: Hsla,
     pub(crate) secondary: Hsla,
     pub(crate) glow: Hsla,
@@ -11,10 +15,38 @@ pub(crate) struct AlbumPalette {
 impl Default for AlbumPalette {
     fn default() -> Self {
         Self {
-            primary: hsla(220.0 / 360.0, 0.20, 0.86, 0.30),
-            secondary: hsla(240.0 / 360.0, 0.16, 0.88, 0.24),
-            glow: hsla(220.0 / 360.0, 0.18, 0.80, 0.30),
-            surface_tint: hsla(240.0 / 360.0, 0.12, 0.97, 1.0),
+            hue_primary: 215.0,
+            sat_primary: 0.14,
+            hue_secondary: 185.0,
+            sat_secondary: 0.12,
+            primary: hsla(215.0 / 360.0, 0.16, 0.88, 0.24),
+            secondary: hsla(185.0 / 360.0, 0.14, 0.90, 0.20),
+            glow: hsla(215.0 / 360.0, 0.16, 0.82, 0.24),
+            surface_tint: hsla(215.0 / 360.0, 0.10, 0.97, 1.0),
+        }
+    }
+}
+
+impl AlbumPalette {
+    /// Top-left stop for full-bleed lyrics diagonal gradient (no blur primitives needed in GPUI).
+    pub(crate) fn gradient_top(&self, dark: bool) -> Hsla {
+        let h = self.hue_primary / 360.0;
+        if dark {
+            hsla(h, (self.sat_primary * 0.42).clamp(0.10, 0.26), 0.13, 1.0)
+        } else {
+            hsla(h, (self.sat_primary * 0.34).clamp(0.08, 0.22), 0.955, 1.0)
+        }
+    }
+
+    /// Bottom-right stop for full-bleed lyrics diagonal gradient (<= 30 deg hue shift).
+    pub(crate) fn gradient_bottom(&self, dark: bool) -> Hsla {
+        let diff = ((self.hue_secondary - self.hue_primary + 540.0) % 360.0) - 180.0;
+        let clamped_hue = (self.hue_primary + diff.clamp(-28.0, 28.0) + 360.0) % 360.0;
+        let h = clamped_hue / 360.0;
+        if dark {
+            hsla(h, (self.sat_secondary * 0.30).clamp(0.06, 0.18), 0.075, 1.0)
+        } else {
+            hsla(h, (self.sat_secondary * 0.22).clamp(0.05, 0.14), 0.985, 1.0)
         }
     }
 }
@@ -133,6 +165,10 @@ pub(crate) fn extract_palette_from_bytes(bytes: &[u8]) -> Option<AlbumPalette> {
     };
 
     Some(AlbumPalette {
+        hue_primary: h1,
+        sat_primary: s1,
+        hue_secondary: h2,
+        sat_secondary: s2,
         primary: hsla(h1 / 360.0, s1, l1, 0.20),
         secondary: hsla(h2 / 360.0, s2, l2, 0.16),
         glow: hsla(h1 / 360.0, s1, l1, 0.24),
@@ -148,9 +184,13 @@ pub(crate) fn fallback_palette(title: &str, singer: &str) -> AlbumPalette {
 
     let hues = [210.0, 240.0, 340.0, 20.0, 165.0, 270.0, 35.0, 195.0];
     let h1 = hues[(hash as usize) % hues.len()];
-    let h2 = (h1 + 38.0) % 360.0;
+    let h2 = (h1 + 26.0) % 360.0;
 
     AlbumPalette {
+        hue_primary: h1,
+        sat_primary: 0.42,
+        hue_secondary: h2,
+        sat_secondary: 0.36,
         primary: hsla(h1 / 360.0, 0.45, 0.82, 0.18),
         secondary: hsla(h2 / 360.0, 0.40, 0.80, 0.14),
         glow: hsla(h1 / 360.0, 0.42, 0.76, 0.22),

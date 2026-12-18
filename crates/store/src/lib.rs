@@ -6,7 +6,7 @@ mod types;
 
 pub use error::{Error, Result};
 pub use secrets::{KeyringSecrets, MemorySecrets, Secrets};
-pub use types::{Account, PlayMode, Settings};
+pub use types::{Account, PlayMode, Settings, ThemePreference};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -461,6 +461,7 @@ mod tests {
             max_cache_bytes: 123,
             play_mode: PlayMode::Shuffle,
             muted: true,
+            theme: ThemePreference::Dark,
         };
         store.set_settings(&settings).unwrap();
         assert_eq!(store.settings().unwrap(), settings);

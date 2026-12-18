@@ -14,8 +14,8 @@ use crate::format::lyric_index;
 use crate::palette::{AlbumPalette, fallback_palette};
 use crate::shell::AppShell;
 use crate::theme::{
-    GLASS_BG, GLASS_BG_ELEVATED, GLASS_BORDER, GLASS_BORDER_STRONG, TEXT_MUTED, TEXT_ON_SURFACE, TEXT_PRIMARY,
-    notice_with_icon, quality_badge, song_cover,
+    ActionVariant, ActiveLyraTheme as _, LyraTheme, RADIUS_LG, action_button, cover_box_themed,
+    notice_with_icon_themed, quality_badge_themed, song_cover_themed,
 };
 use crate::views::player::PlayerModel;
 
@@ -262,12 +262,12 @@ impl LyricsView {
         .detach();
     }
 
-    fn lyric_stream(&self, current: Option<usize>, cx: &Context<Self>) -> AnyElement {
+    fn lyric_stream(&self, current: Option<usize>, t: LyraTheme, cx: &Context<Self>) -> AnyElement {
         if let Some(status) = &self.status {
-            return notice_with_icon(IconName::CircleAlert, status.clone()).into_any_element();
+            return notice_with_icon_themed(IconName::CircleAlert, status.clone(), t).into_any_element();
         }
         if self.lines.is_empty() {
-            return notice_with_icon(IconName::Mic, "暂无歌词（播放歌曲后将自动匹配歌词写真）").into_any_element();
+            return notice_with_icon_themed(IconName::Mic, "暂无歌词", t).into_any_element();
         }
 
         let pad = px(f32::from(self.scroll.bounds().size.height) / 2.0);
@@ -278,8 +278,9 @@ impl LyricsView {
         let mut body = v_flex()
             .id("lyrics-scroll-body")
             .size_full()
+            .max_w(px(540.0))
             .items_start()
-            .gap(px(14.0))
+            .gap(px(16.0))
             .pt(pad)
             .pb(pad)
             .overflow_y_scroll()
@@ -293,26 +294,30 @@ impl LyricsView {
 
             let label = div()
                 .when(active, |this| {
-                    this.text_size(px(28.0))
+                    this.text_size(px(26.0))
+                        .line_height(relative(1.3))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(TEXT_PRIMARY)
+                        .text_color(t.text_primary)
                 })
                 .when(distance == 1, |this| {
-                    this.text_size(px(19.0))
+                    this.text_size(px(17.0))
+                        .line_height(relative(1.4))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(TEXT_ON_SURFACE)
+                        .text_color(t.text_secondary)
                 })
                 .when(distance == 2, |this| {
-                    this.text_size(px(16.0))
+                    this.text_size(px(15.0))
+                        .line_height(relative(1.45))
                         .font_weight(FontWeight::NORMAL)
-                        .text_color(TEXT_MUTED)
+                        .text_color(t.text_muted)
                 })
                 .when(distance >= 3, |this| {
-                    this.text_size(px(15.0))
+                    this.text_size(px(14.0))
+                        .line_height(relative(1.45))
                         .font_weight(FontWeight::NORMAL)
-                        .text_color(TEXT_MUTED)
+                        .text_color(t.text_muted)
                 })
-                .hover(|s| s.text_color(TEXT_PRIMARY))
+                .hover(move |s| s.text_color(t.text_primary))
                 .child(text);
 
             let label = if active {
@@ -363,9 +368,8 @@ impl LyricsView {
             .into_any_element()
     }
 
-    fn vinyl_turntable_stage(&self, is_playing: bool) -> impl IntoElement {
+    fn vinyl_turntable_stage(&self, t: LyraTheme) -> impl IntoElement {
         let title_label = self.title.as_ref();
-        let glow_color = self.palette.glow;
 
         div()
             .id("vinyl-turntable-container")
@@ -377,53 +381,21 @@ impl LyricsView {
             .justify_center()
             .child(
                 div()
-                    .relative()
-                    .w(px(320.0))
-                    .h(px(320.0))
+                    .size(px(320.0))
+                    .rounded(px(16.0))
+                    .overflow_hidden()
+                    .shadow_2xl()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child({
-                        let ambient_glow = div()
-                            .absolute()
-                            .size(px(350.0))
-                            .rounded(px(32.0))
-                            .bg(glow_color)
-                            .shadow_2xl();
-                        if is_playing {
-                            ambient_glow
-                                .with_animation(
-                                    "ambient_glow",
-                                    Animation::new(Duration::from_millis(3200))
-                                        .repeat()
-                                        .with_easing(pulsating_between(0.18, 0.42))
-                                        .with_max_fps(10.0),
-                                    gpui_kit::Styled::opacity,
-                                )
-                                .into_any_element()
-                        } else {
-                            ambient_glow.opacity(0.18).into_any_element()
-                        }
-                    })
-                    .child(
-                        div()
-                            .size(px(320.0))
-                            .rounded(px(20.0))
-                            .border_1()
-                            .border_color(GLASS_BORDER_STRONG)
-                            .overflow_hidden()
-                            .shadow_2xl()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(song_cover(&self.cover, title_label, 320.0)),
-                    ),
+                    .child(song_cover_themed(&self.cover, title_label, 320.0, t)),
             )
     }
 }
 
 impl Render for LyricsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.lyra();
         let (position, is_playing, quality) = {
             let model = self.player.read(cx);
             (
@@ -435,83 +407,124 @@ impl Render for LyricsView {
                     .unwrap_or_default(),
             )
         };
+        let has_song = self.current_hash.is_some();
         let current = lyric_index(&self.lines, position);
         self.shown_line = current;
         self.shown_playing = is_playing;
-        self.schedule_follow(current, window, cx);
+        if has_song && (self.followed != current || !self.scroll_settled.get()) {
+            self.schedule_follow(current, window, cx);
+        }
         let shell_exit = self.shell.clone();
 
-        let turntable_stage = self.vinyl_turntable_stage(is_playing);
-        let lyric_stream = self.lyric_stream(current, cx);
+        let bg_gradient = linear_gradient(
+            145.0,
+            linear_color_stop(self.palette.gradient_top(t.dark), 0.0),
+            linear_color_stop(self.palette.gradient_bottom(t.dark), 1.0),
+        );
 
-        let right_lyrics_section = v_flex()
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .pl_8()
-            .pr_12()
-            .py_10()
-            .justify_center()
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(px(4.0))
-                    .pb_4()
-                    .child(
-                        h_flex()
-                            .gap(px(10.0))
-                            .items_center()
-                            .child(
-                                div()
-                                    .text_2xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(TEXT_PRIMARY)
-                                    .truncate()
-                                    .child(self.title.clone()),
-                            )
-                            .child(quality_badge(quality)),
+        let content = if has_song {
+            let turntable_stage = self.vinyl_turntable_stage(t);
+            let lyric_stream = self.lyric_stream(current, t, cx);
+
+            let right_lyrics_section = v_flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .pl_8()
+                .pr_12()
+                .py_10()
+                .justify_center()
+                .child(
+                    v_flex()
+                        .w_full()
+                        .max_w(px(540.0))
+                        .gap(px(6.0))
+                        .pb_4()
+                        .child(
+                            h_flex()
+                                .gap(px(10.0))
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_size(px(24.0))
+                                        .line_height(relative(1.2))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(t.text_primary)
+                                        .truncate()
+                                        .child(self.title.clone()),
+                                )
+                                .child(quality_badge_themed(quality, t)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_muted)
+                                .truncate()
+                                .child(self.singer.clone()),
+                        ),
+                )
+                .child(lyric_stream);
+
+            h_flex()
+                .size_full()
+                .items_center()
+                .child(turntable_stage)
+                .child(right_lyrics_section)
+                .into_any_element()
+        } else {
+            let shell_back = self.shell.clone();
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap(px(20.0))
+                .child(
+                    div()
+                        .rounded(px(16.0))
+                        .shadow_xl()
+                        .child(cover_box_themed("", 180.0, t)),
+                )
+                .child(
+                    v_flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_size(px(18.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(t.text_primary)
+                                .child("当前未在播放"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .text_color(t.text_muted)
+                                .child("选择任意曲目开始播放，歌词将在此同步呈现"),
+                        ),
+                )
+                .child(
+                    action_button(
+                        "lyrics_empty_back",
+                        ActionVariant::Primary,
+                        Some(IconName::Compass),
+                        "返回发现音乐",
+                        false,
+                        t,
                     )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(TEXT_MUTED)
-                            .truncate()
-                            .child(self.singer.clone()),
-                    ),
-            )
-            .child(lyric_stream);
-
-        let mesh_glow_1 = div()
-            .absolute()
-            .top(px(-80.0))
-            .left(px(30.0))
-            .size(px(520.0))
-            .rounded_full()
-            .bg(self.palette.primary)
-            .shadow_2xl();
-
-        let mesh_glow_2 = div()
-            .absolute()
-            .bottom(px(-70.0))
-            .right(px(80.0))
-            .size(px(480.0))
-            .rounded_full()
-            .bg(self.palette.secondary)
-            .shadow_2xl();
+                    .on_click(move |_event, _window, cx| {
+                        shell_back.update(cx, crate::shell::AppShell::close_lyrics).ok();
+                    }),
+                )
+                .into_any_element()
+        };
 
         div()
             .size_full()
-            .bg(self.palette.surface_tint)
+            .bg(bg_gradient)
             .relative()
             .overflow_hidden()
-            .flex()
-            .flex_row()
-            .items_center()
-            .child(mesh_glow_1)
-            .child(mesh_glow_2)
-            .child(turntable_stage)
-            .child(right_lyrics_section)
+            .child(content)
             .child(
                 div()
                     .id("lyrics_drag_area")
@@ -519,7 +532,7 @@ impl Render for LyricsView {
                     .top(px(0.0))
                     .left(px(64.0))
                     .right_0()
-                    .h(px(40.0))
+                    .h(px(44.0))
                     .window_control_area(WindowControlArea::Drag),
             )
             .child(
@@ -530,21 +543,21 @@ impl Render for LyricsView {
                     .absolute()
                     .top(px(18.0))
                     .left(px(20.0))
-                    .size(px(36.0))
-                    .rounded_full()
-                    .bg(GLASS_BG_ELEVATED)
+                    .size(px(34.0))
+                    .rounded(px(RADIUS_LG))
+                    .bg(t.elevated)
                     .border_1()
-                    .border_color(GLASS_BORDER)
+                    .border_color(t.border_subtle)
                     .shadow_sm()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(TEXT_PRIMARY)
-                    .hover(|s| s.bg(GLASS_BG).border_color(GLASS_BORDER_STRONG))
+                    .text_color(t.text_primary)
+                    .hover(move |s| s.bg(t.surface_hover))
                     .on_click(move |_event, _window, cx| {
                         shell_exit.update(cx, crate::shell::AppShell::close_lyrics).ok();
                     })
-                    .child(Icon::new(IconName::ChevronLeft).size(px(18.0))),
+                    .child(Icon::new(IconName::ChevronLeft).size(px(17.0))),
             )
     }
 }

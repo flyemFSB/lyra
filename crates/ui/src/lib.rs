@@ -15,6 +15,8 @@ use gpui_kit::*;
 
 use crate::bridge::Backend;
 
+gpui_kit::actions!(lyra, [FocusSearch, CloseOverlay, NavBack, NavForward]);
+
 pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let handle = runtime.handle().clone();
@@ -41,13 +43,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let http_client = std::sync::Arc::new(http::LyraHttpClient::new(handle.clone()));
 
+    let initial_theme = backend.app().settings().unwrap_or_default().theme;
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .with_http_client(http_client)
         .run(move |cx| {
             gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Light, None, cx);
+            cx.bind_keys([
+                KeyBinding::new("ctrl-k", FocusSearch, None),
+                KeyBinding::new("escape", CloseOverlay, None),
+                KeyBinding::new("alt-left", NavBack, None),
+                KeyBinding::new("alt-right", NavForward, None),
+            ]);
+            theme::apply_theme(initial_theme, None, cx);
             let result = gpui_kit::open_window(window_options(), cx, move |window, cx| {
+                theme::apply_theme(initial_theme, Some(window), cx);
                 let entity = cx.new(|cx| shell::AppShell::new(backend, rx, cx));
                 entity.update(cx, |shell, cx| shell.install(window, cx));
                 entity

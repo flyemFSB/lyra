@@ -1,7 +1,7 @@
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
-use crate::theme::{ON_PRIMARY, TEXT_PRIMARY, hex_rgb};
+use crate::theme::{LyraTheme, hex_rgb};
 
 pub(crate) const LYRA_MARK_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <path d="M 236 384 C 180 376 136 328 136 248 C 136 172 176 138 206 138 C 220 138 226 148 218 160 C 206 178 174 200 174 250 C 174 300 204 336 244 348 Z" fill="currentColor" />
@@ -37,11 +37,11 @@ pub(crate) fn lyra_logo_icon(edge: f32) -> Div {
             svg()
                 .data(LYRA_MARK_SVG.as_bytes())
                 .size(px(mark_size))
-                .text_color(ON_PRIMARY),
+                .text_color(hex_rgb(0xffffff)),
         )
 }
 
-pub(crate) fn lyra_brand_header() -> impl IntoElement {
+pub(crate) fn lyra_brand_header(t: LyraTheme) -> impl IntoElement {
     h_flex()
         .id("lyra_brand_header")
         .w_full()
@@ -54,7 +54,7 @@ pub(crate) fn lyra_brand_header() -> impl IntoElement {
             div()
                 .text_sm()
                 .font_weight(FontWeight::BOLD)
-                .text_color(TEXT_PRIMARY)
+                .text_color(t.text_primary)
                 .child("Lyra音乐"),
         )
 }

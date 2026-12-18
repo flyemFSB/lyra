@@ -113,9 +113,7 @@ fn clip_hash(value: &Value) -> String {
 
 fn classify(value: &Value) -> Error {
     let status = codec::pick_i64(value, &["status"]);
-    let fail_process = codec::pick(value, &["fail_process"])
-        .map(ToString::to_string)
-        .unwrap_or_default();
+    let fail_process = codec::pick(value, &["fail_process"]).map_or_default(ToString::to_string);
     let cpy_grade = codec::pick_i64_paths(value, &[&["tracker_through", "cpy_grade"]]);
     let detail = format!("status={status} fail_process={fail_process} cpy_grade={cpy_grade}");
     if status == STATUS_NO_COPYRIGHT {

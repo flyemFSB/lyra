@@ -112,8 +112,7 @@ pub async fn home_discover(api: &Api, pagesize: u32, today_play_num: u32) -> Res
 
 fn songs_of(value: &Value) -> Vec<Song> {
     codec::find_array(value, &["song_list", "songs", "items", "list", "data"])
-        .map(|items| Song::list_from(items))
-        .unwrap_or_default()
+        .map_or_default(|items| Song::list_from(items))
 }
 
 #[cfg(test)]

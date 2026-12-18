@@ -37,9 +37,8 @@ pub async fn songs(api: &Api, keyword: &str, page: u32, pagesize: u32, tag: Opti
     }
 
     let value = api.call_shared(spec, Freshness::CATALOG).await?;
-    let hits = codec::find_array(&value, &["lists", "list", "songs", "info"])
-        .map(|items| Song::list_from(items))
-        .unwrap_or_default();
+    let hits =
+        codec::find_array(&value, &["lists", "list", "songs", "info"]).map_or_default(|items| Song::list_from(items));
     let total = codec::pick_i64_paths(&value, &[&["data", "total"], &["total"]]);
     Ok(paged(hits, page, pagesize, total))
 }
@@ -47,24 +46,21 @@ pub async fn songs(api: &Api, keyword: &str, page: u32, pagesize: u32, tag: Opti
 pub async fn albums(api: &Api, keyword: &str, page: u32, pagesize: u32) -> Result<Page<Album>> {
     let (value, page, pagesize) = kind_search(api, "album", keyword, page, pagesize).await?;
     let items = codec::find_array(&value, &["lists", "list"])
-        .map(|items| items.iter().filter_map(Album::from_value).collect())
-        .unwrap_or_default();
+        .map_or_default(|items| items.iter().filter_map(Album::from_value).collect());
     Ok(paged(items, page, pagesize, kind_total(&value)))
 }
 
 pub async fn artists(api: &Api, keyword: &str, page: u32, pagesize: u32) -> Result<Page<Artist>> {
     let (value, page, pagesize) = kind_search(api, "author", keyword, page, pagesize).await?;
     let items = codec::find_array(&value, &["lists", "list"])
-        .map(|items| items.iter().filter_map(Artist::from_value).collect())
-        .unwrap_or_default();
+        .map_or_default(|items| items.iter().filter_map(Artist::from_value).collect());
     Ok(paged(items, page, pagesize, kind_total(&value)))
 }
 
 pub async fn playlists(api: &Api, keyword: &str, page: u32, pagesize: u32) -> Result<Page<Playlist>> {
     let (value, page, pagesize) = kind_search(api, "special", keyword, page, pagesize).await?;
     let items = codec::find_array(&value, &["lists", "list"])
-        .map(|items| items.iter().filter_map(Playlist::from_value).collect())
-        .unwrap_or_default();
+        .map_or_default(|items| items.iter().filter_map(Playlist::from_value).collect());
     Ok(paged(items, page, pagesize, kind_total(&value)))
 }
 
@@ -75,9 +71,7 @@ pub async fn album_tracks(api: &Api, album_id: &str, page: u32, pagesize: u32) -
         .param("page", if page == 0 { 1 } else { page })
         .param("pagesize", if pagesize == 0 { 30 } else { pagesize });
     let value = api.call_shared(spec, Freshness::CATALOG).await?;
-    Ok(codec::find_array(&value, &["info", "songs", "list"])
-        .map(|items| Song::list_from(items))
-        .unwrap_or_default())
+    Ok(codec::find_array(&value, &["info", "songs", "list"]).map_or_default(|items| Song::list_from(items)))
 }
 
 pub async fn artist_tracks(api: &Api, artist_id: &str, page: u32, pagesize: u32) -> Result<Vec<Song>> {
@@ -87,9 +81,7 @@ pub async fn artist_tracks(api: &Api, artist_id: &str, page: u32, pagesize: u32)
         .param("page", if page == 0 { 1 } else { page })
         .param("pagesize", if pagesize == 0 { 30 } else { pagesize });
     let value = api.call_shared(spec, Freshness::CATALOG).await?;
-    Ok(codec::find_array(&value, &["info", "songs", "list"])
-        .map(|items| Song::list_from(items))
-        .unwrap_or_default())
+    Ok(codec::find_array(&value, &["info", "songs", "list"]).map_or_default(|items| Song::list_from(items)))
 }
 
 async fn kind_search(api: &Api, kind: &str, keyword: &str, page: u32, pagesize: u32) -> Result<(Arc<Value>, u32, u32)> {

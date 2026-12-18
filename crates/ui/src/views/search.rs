@@ -12,9 +12,8 @@ use lyra_api::model::{Album, Artist, Page, Playlist, Song};
 use crate::bridge::{Backend, Msg};
 use crate::shell::AppShell;
 use crate::theme::{
-    GLASS_ACTIVE_BG, GLASS_ACTIVE_BORDER, GLASS_BG, GLASS_BG_SUBTLE, GLASS_BORDER, GLASS_BORDER_SUBTLE, ON_PRIMARY,
-    PRIMARY, ROW_HEIGHT, TEXT_FAINT, TEXT_MUTED, TEXT_ON_SURFACE, TEXT_PRIMARY, badge, black_alpha,
-    friendly_error_message, notice_with_icon, primary_pill_button, row_sizes, title,
+    ActionVariant, ActiveLyraTheme as _, LyraTheme, RADIUS_LG, RADIUS_MD, ROW_HEIGHT, action_button, badge,
+    black_alpha, friendly_error_message, hex_rgb, notice_with_icon_themed, row_sizes, title_themed,
 };
 use crate::views::player::PlayerModel;
 use crate::views::tracks::{
@@ -534,26 +533,24 @@ impl SearchView {
         }
     }
 
-    fn tab_button(&self, tab: SearchTab, cx: &mut Context<Self>) -> AnyElement {
+    fn tab_button(&self, tab: SearchTab, t: LyraTheme, cx: &mut Context<Self>) -> AnyElement {
         let active = self.tab == tab;
         div()
             .id(("search_tab", tab as usize))
             .role(Role::Button)
             .cursor_pointer()
-            .px_3p5()
-            .py(px(5.0))
-            .rounded(px(999.0))
-            .text_xs()
+            .px_3()
+            .py(px(6.0))
+            .rounded(px(RADIUS_MD))
+            .text_size(px(12.5))
             .when(active, |s| {
-                s.bg(GLASS_ACTIVE_BG)
-                    .border_1()
-                    .border_color(GLASS_ACTIVE_BORDER)
+                s.bg(t.surface_active)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(TEXT_PRIMARY)
+                    .text_color(t.text_primary)
             })
             .when(!active, |s| {
-                s.text_color(TEXT_MUTED)
-                    .hover(|h| h.bg(GLASS_BG_SUBTLE).text_color(TEXT_PRIMARY))
+                s.text_color(t.text_muted)
+                    .hover(move |h| h.bg(t.surface_subtle).text_color(t.text_primary))
             })
             .on_click(cx.listener(move |this, _event, _window, cx| {
                 this.switch_tab(tab, cx);
@@ -562,7 +559,7 @@ impl SearchView {
             .into_any_element()
     }
 
-    fn playlist_cards(&self, limit: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn playlist_cards(&self, limit: usize, t: LyraTheme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.playlists
             .iter()
             .zip(self.playlist_covers.iter())
@@ -572,12 +569,12 @@ impl SearchView {
                 let on_click = cx.listener(move |view, _event: &ClickEvent, _window, _cx| {
                     view.play_playlist(index);
                 });
-                playlist_card(index, list, cover.clone(), on_click)
+                playlist_card(index, list, cover.clone(), t, on_click)
             })
             .collect()
     }
 
-    fn artist_cards(&self, limit: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn artist_cards(&self, limit: usize, t: LyraTheme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.artists
             .iter()
             .zip(self.artist_avatars.iter())
@@ -587,12 +584,12 @@ impl SearchView {
                 let on_click = cx.listener(move |view, _event: &ClickEvent, _window, _cx| {
                     view.play_artist(index);
                 });
-                artist_card(index, artist, avatar.clone(), on_click)
+                artist_card(index, artist, avatar.clone(), t, on_click)
             })
             .collect()
     }
 
-    fn album_cards(&self, limit: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn album_cards(&self, limit: usize, t: LyraTheme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.albums
             .iter()
             .zip(self.album_covers.iter())
@@ -602,12 +599,12 @@ impl SearchView {
                 let on_click = cx.listener(move |view, _event: &ClickEvent, _window, _cx| {
                     view.play_album(index);
                 });
-                album_card(index, album, cover.clone(), on_click)
+                album_card(index, album, cover.clone(), t, on_click)
             })
             .collect()
     }
 
-    fn top_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn top_body(&self, t: LyraTheme, cx: &mut Context<Self>) -> AnyElement {
         let qualities = self.player.read(cx).qualities.clone();
         let (cur_hash, is_playing) = current_play_state(&self.player, cx);
         let mut page = v_flex()
@@ -615,7 +612,7 @@ impl SearchView {
             .size_full()
             .overflow_y_scroll()
             .px_4()
-            .py_2()
+            .py_3()
             .gap(px(24.0));
 
         if !self.songs.is_empty() {
@@ -630,60 +627,67 @@ impl SearchView {
                 qualities: &qualities,
                 checked: None,
                 in_liked: false,
+                theme: t,
             };
             let mut rows = v_flex().w_full().gap(px(2.0));
             for index in 0..preview {
                 rows = rows.child(song_row(index, &row_ctx, cur_hash.as_deref(), is_playing));
             }
-            let header = section_header("单曲", format!("{} 首", self.songs.len()), SearchTab::Songs, cx);
+            let header = section_header("单曲", format!("{} 首", self.songs.len()), SearchTab::Songs, t, cx);
             page = page.child(v_flex().w_full().gap(px(10.0)).child(header).child(rows));
         }
 
         if !self.playlists.is_empty() {
-            let cards = self.playlist_cards(CARD_PREVIEW, cx);
-            let header = section_header("歌单", format!("{} 个", self.playlists.len()), SearchTab::Playlists, cx);
+            let cards = self.playlist_cards(CARD_PREVIEW, t, cx);
+            let header = section_header(
+                "歌单",
+                format!("{} 个", self.playlists.len()),
+                SearchTab::Playlists,
+                t,
+                cx,
+            );
             page = page.child(v_flex().w_full().gap(px(10.0)).child(header).child(cards_grid(cards)));
         }
 
         if !self.artists.is_empty() {
-            let cards = self.artist_cards(CARD_PREVIEW, cx);
-            let header = section_header("歌手", format!("{} 位", self.artists.len()), SearchTab::Artists, cx);
+            let cards = self.artist_cards(CARD_PREVIEW, t, cx);
+            let header = section_header("歌手", format!("{} 位", self.artists.len()), SearchTab::Artists, t, cx);
             page = page.child(v_flex().w_full().gap(px(10.0)).child(header).child(cards_grid(cards)));
         }
 
         if !self.albums.is_empty() {
-            let cards = self.album_cards(CARD_PREVIEW, cx);
-            let header = section_header("专辑", format!("{} 张", self.albums.len()), SearchTab::Albums, cx);
+            let cards = self.album_cards(CARD_PREVIEW, t, cx);
+            let header = section_header("专辑", format!("{} 张", self.albums.len()), SearchTab::Albums, t, cx);
             page = page.child(v_flex().w_full().gap(px(10.0)).child(header).child(cards_grid(cards)));
         }
 
         if self.tab_loading() {
             page = page.child(
-                div()
-                    .w_full()
-                    .py_2()
-                    .flex()
-                    .justify_center()
-                    .child(div().text_xs().text_color(TEXT_FAINT).child("正在加载其余结果…")),
+                div().w_full().py_2().flex().justify_center().child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(t.text_faint)
+                        .child("正在加载其余结果…"),
+                ),
             );
         }
 
         page.into_any_element()
     }
 
-    fn kind_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn kind_body(&self, t: LyraTheme, cx: &mut Context<Self>) -> AnyElement {
         let grid = match self.tab {
-            SearchTab::Playlists => cards_grid(self.playlist_cards(usize::MAX, cx)),
-            SearchTab::Artists => cards_grid(self.artist_cards(usize::MAX, cx)),
-            SearchTab::Albums => cards_grid(self.album_cards(usize::MAX, cx)),
-            _ => return empty_hint(),
+            SearchTab::Playlists => cards_grid(self.playlist_cards(usize::MAX, t, cx)),
+            SearchTab::Artists => cards_grid(self.artist_cards(usize::MAX, t, cx)),
+            SearchTab::Albums => cards_grid(self.album_cards(usize::MAX, t, cx)),
+            _ => return empty_hint(t),
         };
         let mut body = v_flex()
             .id(("search-kind-results", self.tab as usize))
             .size_full()
             .overflow_y_scroll()
             .px_4()
-            .py_2()
+            .py_3()
             .gap(px(16.0))
             .child(grid);
         if let Some(kind) = self.tab.kind() {
@@ -706,8 +710,8 @@ impl SearchView {
                         .w_full()
                         .py_4()
                         .text_center()
-                        .text_xs()
-                        .text_color(TEXT_FAINT)
+                        .text_size(px(12.0))
+                        .text_color(t.text_faint)
                         .child("已经到底了"),
                 );
             }
@@ -720,7 +724,13 @@ pub(crate) fn is_searchable(keyword: &str) -> bool {
     !keyword.trim().is_empty()
 }
 
-fn section_header(label: &'static str, count_text: String, tab: SearchTab, cx: &mut Context<SearchView>) -> AnyElement {
+fn section_header(
+    label: &'static str,
+    count_text: String,
+    tab: SearchTab,
+    t: LyraTheme,
+    cx: &mut Context<SearchView>,
+) -> AnyElement {
     let more = cx.listener(move |view, _event: &ClickEvent, _window, cx| {
         view.switch_tab(tab, cx);
     });
@@ -728,8 +738,8 @@ fn section_header(label: &'static str, count_text: String, tab: SearchTab, cx: &
         .w_full()
         .items_center()
         .gap(px(8.0))
-        .child(title(label))
-        .child(badge(count_text, GLASS_ACTIVE_BG, TEXT_ON_SURFACE))
+        .child(title_themed(label, t))
+        .child(badge(count_text, t.surface_subtle, t.text_muted))
         .child(div().flex_1())
         .child(
             h_flex()
@@ -738,9 +748,9 @@ fn section_header(label: &'static str, count_text: String, tab: SearchTab, cx: &
                 .cursor_pointer()
                 .items_center()
                 .gap(px(2.0))
-                .text_xs()
-                .text_color(TEXT_MUTED)
-                .hover(|style| style.text_color(TEXT_PRIMARY))
+                .text_size(px(12.0))
+                .text_color(t.text_muted)
+                .hover(move |style| style.text_color(t.text_primary))
                 .on_click(more)
                 .child("查看全部")
                 .child(Icon::new(IconName::ChevronRight).size(px(12.0))),
@@ -762,6 +772,7 @@ fn playlist_card(
     index: usize,
     list: &Playlist,
     cover: SharedUri,
+    t: LyraTheme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     media_card(
@@ -770,6 +781,7 @@ fn playlist_card(
         SharedString::from(list.name.as_str()),
         SharedString::from(format!("{} 首歌曲", list.count)),
         None,
+        t,
         on_click,
     )
 }
@@ -778,6 +790,7 @@ fn album_card(
     index: usize,
     album: &Album,
     cover: SharedUri,
+    t: LyraTheme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let subtitle = SharedString::from(if album.singer.trim().is_empty() {
@@ -796,6 +809,7 @@ fn album_card(
         SharedString::from(album.name.as_str()),
         subtitle,
         Some(meta),
+        t,
         on_click,
     )
 }
@@ -806,6 +820,7 @@ fn media_card(
     row_title: SharedString,
     subtitle: SharedString,
     meta: Option<SharedString>,
+    t: LyraTheme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     v_flex()
@@ -816,42 +831,46 @@ fn media_card(
         .w_full()
         .min_w(px(0.0))
         .p_2p5()
-        .rounded(px(14.0))
-        .bg(GLASS_BG_SUBTLE)
-        .border_1()
-        .border_color(GLASS_BORDER_SUBTLE)
-        .hover(|style| style.bg(GLASS_BG).border_color(GLASS_BORDER))
+        .rounded(px(RADIUS_LG))
+        .hover(move |style| style.bg(t.surface_subtle))
         .gap(px(6.0))
         .on_click(on_click)
         .child(
             div()
                 .relative()
                 .w_full()
-                .rounded(px(10.0))
+                .rounded(px(RADIUS_MD))
                 .overflow_hidden()
-                .child(tile_cover(cover_url))
-                .child(play_overlay()),
+                .child(tile_cover(cover_url, t))
+                .child(play_overlay(t)),
         )
         .child(
             div()
                 .w_full()
                 .pt_1()
-                .text_sm()
+                .text_size(px(13.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(TEXT_ON_SURFACE)
+                .text_color(t.text_primary)
                 .truncate()
                 .child(row_title),
         )
         .child(
             div()
                 .w_full()
-                .text_xs()
-                .text_color(TEXT_MUTED)
+                .text_size(px(12.0))
+                .text_color(t.text_muted)
                 .truncate()
                 .child(subtitle),
         )
         .when_some(meta, |this, meta| {
-            this.child(div().w_full().text_xs().text_color(TEXT_FAINT).truncate().child(meta))
+            this.child(
+                div()
+                    .w_full()
+                    .text_size(px(11.5))
+                    .text_color(t.text_faint)
+                    .truncate()
+                    .child(meta),
+            )
         })
         .into_any_element()
 }
@@ -860,6 +879,7 @@ fn artist_card(
     index: usize,
     artist: &Artist,
     avatar: SharedUri,
+    t: LyraTheme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let name = SharedString::from(artist.name.as_str());
@@ -873,19 +893,16 @@ fn artist_card(
         .items_center()
         .gap(px(8.0))
         .p_3p5()
-        .rounded(px(14.0))
-        .bg(GLASS_BG_SUBTLE)
-        .border_1()
-        .border_color(GLASS_BORDER_SUBTLE)
-        .hover(|style| style.bg(GLASS_BG).border_color(GLASS_BORDER))
+        .rounded(px(RADIUS_LG))
+        .hover(move |style| style.bg(t.surface_subtle))
         .on_click(on_click)
-        .child(artist_avatar(avatar, &artist.name))
+        .child(artist_avatar(avatar, &artist.name, t))
         .child(
             div()
                 .w_full()
-                .text_sm()
+                .text_size(px(13.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(TEXT_ON_SURFACE)
+                .text_color(t.text_primary)
                 .text_center()
                 .truncate()
                 .child(name),
@@ -893,8 +910,8 @@ fn artist_card(
         .child(
             div()
                 .w_full()
-                .text_xs()
-                .text_color(TEXT_MUTED)
+                .text_size(px(12.0))
+                .text_color(t.text_muted)
                 .text_center()
                 .truncate()
                 .child(meta),
@@ -902,47 +919,63 @@ fn artist_card(
         .into_any_element()
 }
 
-fn tile_cover(cover_url: SharedUri) -> AnyElement {
+fn tile_cover(cover_url: SharedUri, t: LyraTheme) -> AnyElement {
     let trimmed = cover_url.trim();
     if trimmed.is_empty() {
-        return tile_placeholder();
+        return tile_placeholder(t);
     }
     let uri = if trimmed.len() == cover_url.len() {
         cover_url
     } else {
         SharedUri::from(trimmed)
     };
-    img(uri)
+    div()
+        .relative()
         .w_full()
         .aspect_square()
-        .rounded(px(10.0))
-        .object_fit(ObjectFit::Cover)
-        .with_fallback(tile_placeholder)
+        .rounded(px(RADIUS_MD))
+        .overflow_hidden()
+        .child(
+            img(uri)
+                .w_full()
+                .aspect_square()
+                .rounded(px(RADIUS_MD))
+                .object_fit(ObjectFit::Cover)
+                .with_fallback(move || tile_placeholder(t)),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(RADIUS_MD))
+                .border_1()
+                .border_color(t.cover_ring),
+        )
         .into_any_element()
 }
 
-fn tile_placeholder() -> AnyElement {
+fn tile_placeholder(t: LyraTheme) -> AnyElement {
     div()
         .w_full()
         .aspect_square()
-        .rounded(px(10.0))
-        .bg(GLASS_BG)
+        .rounded(px(RADIUS_MD))
+        .bg(t.surface_subtle)
         .border_1()
-        .border_color(GLASS_BORDER)
+        .border_color(t.cover_ring)
         .flex()
         .items_center()
         .justify_center()
-        .child(Icon::new(IconName::Music).size(px(28.0)).text_color(TEXT_MUTED))
+        .child(Icon::new(IconName::Music).size(px(26.0)).text_color(t.text_faint))
         .into_any_element()
 }
 
-fn play_overlay() -> AnyElement {
+fn play_overlay(t: LyraTheme) -> AnyElement {
     div()
         .absolute()
         .top(px(0.0))
         .left(px(0.0))
         .size_full()
-        .bg(black_alpha(0.46))
+        .bg(black_alpha(0.42))
         .opacity(0.0)
         .group_hover("search_card", |style| style.opacity(1.0))
         .flex()
@@ -950,23 +983,27 @@ fn play_overlay() -> AnyElement {
         .justify_center()
         .child(
             div()
-                .size(px(42.0))
+                .size(px(40.0))
                 .rounded_full()
-                .bg(ON_PRIMARY)
+                .bg(hex_rgb(0xffffff))
                 .shadow_lg()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(IconName::Play).size(px(18.0)).text_color(PRIMARY)),
+                .child(Icon::new(IconName::Play).size(px(17.0)).text_color(if t.dark {
+                    hex_rgb(0x111827)
+                } else {
+                    t.primary
+                })),
         )
         .into_any_element()
 }
 
-fn artist_avatar(avatar_url: SharedUri, name: &str) -> AnyElement {
+fn artist_avatar(avatar_url: SharedUri, name: &str, t: LyraTheme) -> AnyElement {
     let initial = SharedString::from(name.trim().chars().next().map_or_else(String::new, String::from));
     let trimmed = avatar_url.trim();
     if trimmed.is_empty() {
-        return avatar_placeholder(&initial);
+        return avatar_placeholder(&initial, t);
     }
     let uri = if trimmed.len() == avatar_url.len() {
         avatar_url
@@ -977,11 +1014,11 @@ fn artist_avatar(avatar_url: SharedUri, name: &str) -> AnyElement {
         .size(px(88.0))
         .rounded_full()
         .object_fit(ObjectFit::Cover)
-        .with_fallback(move || avatar_placeholder(&initial))
+        .with_fallback(move || avatar_placeholder(&initial, t))
         .into_any_element()
 }
 
-fn avatar_placeholder(initial: &SharedString) -> AnyElement {
+fn avatar_placeholder(initial: &SharedString, t: LyraTheme) -> AnyElement {
     let text = if initial.is_empty() {
         SharedString::new_static("♪")
     } else {
@@ -991,52 +1028,57 @@ fn avatar_placeholder(initial: &SharedString) -> AnyElement {
         .size(px(88.0))
         .flex_shrink_0()
         .rounded_full()
-        .bg(GLASS_ACTIVE_BG)
+        .bg(t.surface_active)
         .border_1()
-        .border_color(GLASS_ACTIVE_BORDER)
+        .border_color(t.cover_ring)
         .flex()
         .items_center()
         .justify_center()
         .child(
             div()
-                .text_size(px(28.0))
+                .text_size(px(26.0))
                 .font_weight(FontWeight::BOLD)
-                .text_color(TEXT_PRIMARY)
+                .text_color(t.text_primary)
                 .child(text),
         )
         .into_any_element()
 }
 
-fn empty_hint() -> AnyElement {
+fn empty_hint(t: LyraTheme) -> AnyElement {
     v_flex()
         .size_full()
         .items_center()
         .justify_center()
-        .gap(px(14.0))
+        .gap(px(12.0))
         .child(
             div()
-                .size(px(68.0))
+                .size(px(56.0))
                 .rounded_full()
-                .bg(GLASS_BG)
-                .border_1()
-                .border_color(GLASS_BORDER)
+                .bg(t.surface_subtle)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(Icon::new(IconName::Search).size(px(28.0)).text_color(TEXT_MUTED)),
+                .child(Icon::new(IconName::Search).size(px(24.0)).text_color(t.text_faint)),
         )
         .child(
             div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(TEXT_MUTED)
-                .child("在顶部搜索框输入歌曲、歌手、专辑或歌单，按回车即可全网检索"),
+                .text_size(px(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(t.text_primary)
+                .child("探索全网音乐"),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(t.text_muted)
+                .child("按 Ctrl+K 聚焦顶部搜索框，输入歌曲、歌手、专辑或歌单后回车检索"),
         )
         .into_any_element()
 }
 
 impl Render for SearchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.lyra();
         let header_title = if self.query.is_empty() {
             "搜索音乐".to_owned()
         } else {
@@ -1054,7 +1096,7 @@ impl Render for SearchView {
 
         let mut tabs = h_flex().w_full().items_center().gap(px(4.0));
         for tab in SearchTab::ALL {
-            tabs = tabs.child(self.tab_button(tab, cx));
+            tabs = tabs.child(self.tab_button(tab, t, cx));
         }
 
         let header = v_flex()
@@ -1064,47 +1106,54 @@ impl Render for SearchView {
             .pb_3p5()
             .gap(px(14.0))
             .border_b_1()
-            .border_color(GLASS_BORDER_SUBTLE)
+            .border_color(t.border_subtle)
             .child(
                 h_flex()
                     .w_full()
-                    .gap(px(12.0))
+                    .gap(px(10.0))
                     .items_center()
-                    .child(title(header_title))
+                    .child(title_themed(header_title, t))
                     .when_some(count_badge, |this, text| {
-                        this.child(badge(text, GLASS_ACTIVE_BG, TEXT_ON_SURFACE))
+                        this.child(badge(text, t.surface_subtle, t.text_muted))
                     })
                     .child(div().flex_1())
                     .when(self.tab == SearchTab::Songs, |this| {
                         let songs_for_play = self.songs.clone();
                         let shell_for_play = self.shell.clone();
                         this.child(
-                            primary_pill_button("search_play_all", Some(IconName::Play), "播放全部", !has_song_results)
-                                .when(has_song_results, |btn| {
-                                    btn.on_click(move |_event, _window, cx| {
-                                        shell_for_play
-                                            .update(cx, |shell, cx| shell.play_queue(songs_for_play.clone(), 0, cx))
-                                            .ok();
-                                    })
-                                }),
+                            action_button(
+                                "search_play_all",
+                                ActionVariant::Primary,
+                                Some(IconName::Play),
+                                "播放全部",
+                                !has_song_results,
+                                t,
+                            )
+                            .when(has_song_results, |btn| {
+                                btn.on_click(move |_event, _window, cx| {
+                                    shell_for_play
+                                        .update(cx, |shell, cx| shell.play_queue(songs_for_play.clone(), 0, cx))
+                                        .ok();
+                                })
+                            }),
                         )
                     }),
             )
-            .child(tabs);
+            .when(self.searched, |this| this.child(tabs));
 
         let body = if !self.searched {
-            empty_hint()
+            empty_hint(t)
         } else if self.tab_loading() && !self.has_results() {
-            notice_with_icon(IconName::RefreshCw, "正在全网曲库检索中…")
+            notice_with_icon_themed(IconName::RefreshCw, "正在全网曲库检索中…", t)
         } else if !self.has_results() {
             match self.current_error() {
-                Some(error) => notice_with_icon(IconName::CircleAlert, error),
-                None => notice_with_icon(IconName::Search, self.tab.empty_notice()),
+                Some(error) => notice_with_icon_themed(IconName::CircleAlert, error, t),
+                None => notice_with_icon_themed(IconName::Search, self.tab.empty_notice(), t),
             }
         } else if self.tab == SearchTab::Top {
-            self.top_body(cx)
+            self.top_body(t, cx)
         } else if self.tab != SearchTab::Songs {
-            self.kind_body(cx)
+            self.kind_body(t, cx)
         } else {
             let this = cx.entity();
             let sizes = self.sizes.clone();
@@ -1115,6 +1164,7 @@ impl Render for SearchView {
                 sizes,
                 move |view, range, window, cx| {
                     let app: &App = cx;
+                    let row_theme = app.lyra();
                     let (cur_hash, is_playing) = current_play_state(&view.player, app);
                     let ctx = RowContext {
                         queue: &view.songs,
@@ -1126,6 +1176,7 @@ impl Render for SearchView {
                         qualities: &qualities,
                         checked: None,
                         in_liked: false,
+                        theme: row_theme,
                     };
                     let rows = range
                         .clone()
@@ -1145,13 +1196,15 @@ impl Render for SearchView {
         v_flex()
             .size_full()
             .child(header)
-            .when(self.tab == SearchTab::Songs, |this| this.child(table_header()))
+            .when(self.searched && self.tab == SearchTab::Songs, |this| {
+                this.child(table_header(t))
+            })
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h(px(0.0))
-                    .px_2()
+                    .px_3()
                     .py_1()
                     .when(self.tab == SearchTab::Songs, |this| {
                         this.vertical_scrollbar(&self.scroll_handle)

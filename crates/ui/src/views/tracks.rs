@@ -12,9 +12,8 @@ use crate::bridge::{Backend, Msg};
 use crate::format::format_duration;
 use crate::shell::AppShell;
 use crate::theme::{
-    GLASS_ACTIVE_BG, GLASS_ACTIVE_BORDER, GLASS_BG, GLASS_BG_SUBTLE, GLASS_BORDER_STRONG, GLASS_BORDER_SUBTLE, PRIMARY,
-    ROW_HEIGHT, TEXT_FAINT, TEXT_MUTED, TEXT_ON_SURFACE, TEXT_PRIMARY, audio_equalizer, quality_badge,
-    skeleton_shimmer, song_cover,
+    LyraTheme, RADIUS_MD, ROW_HEIGHT, audio_equalizer_themed, black_alpha, quality_badge_themed,
+    skeleton_shimmer_themed, song_cover_themed,
 };
 use crate::views::player::PlayerModel;
 
@@ -61,6 +60,7 @@ pub(crate) struct RowContext<'a> {
     pub(crate) qualities: &'a HashMap<String, &'static str>,
     pub(crate) checked: Option<&'a HashSet<usize>>,
     pub(crate) in_liked: bool,
+    pub(crate) theme: LyraTheme,
 }
 
 pub(crate) type SelectCallback = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -122,23 +122,23 @@ pub(crate) fn request_qualities(player: &Entity<PlayerModel>, backend: &Backend,
     });
 }
 
-pub(crate) fn table_header() -> AnyElement {
+pub(crate) fn table_header(t: LyraTheme) -> AnyElement {
     h_flex()
         .w_full()
-        .h(px(36.0))
-        .px_3()
-        .gap(px(10.0))
+        .h(px(34.0))
+        .px_5()
+        .gap(px(12.0))
         .items_center()
         .border_b_1()
-        .border_color(GLASS_BORDER_SUBTLE)
+        .border_color(t.border_subtle)
         .text_size(px(11.5))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(TEXT_FAINT)
-        .child(div().w(px(40.0)).flex_shrink_0().flex().justify_center().child("#"))
+        .text_color(t.text_faint)
+        .child(div().w(px(36.0)).flex_shrink_0().flex().justify_center().child("#"))
         .child(div().flex_1().min_w(px(0.0)).flex_grow(8.0).pl_1().child("标题"))
         .child(div().flex_1().min_w(px(0.0)).flex_grow(5.0).child("歌手"))
         .child(div().flex_1().min_w(px(0.0)).flex_grow(5.0).child("专辑"))
-        .child(div().w(px(100.0)).flex_shrink_0().text_right().pr_3().child("时长"))
+        .child(div().w(px(96.0)).flex_shrink_0().text_right().pr_2().child("时长"))
         .into_any_element()
 }
 
@@ -154,6 +154,7 @@ pub(crate) fn track_row(
         return div().into_any_element();
     };
 
+    let t = ctx.theme;
     let play_queue = ctx.queue.clone();
     let play_shell = ctx.shell.clone();
     let like_queue = ctx.queue.clone();
@@ -171,18 +172,16 @@ pub(crate) fn track_row(
         .h(px(ROW_HEIGHT))
         .w_full()
         .px_3()
-        .gap(px(10.0))
-        .rounded(px(10.0))
+        .gap(px(12.0))
+        .rounded(px(RADIUS_MD))
         .cursor_pointer()
         .items_center()
-        .when(is_current, |this| {
-            this.bg(GLASS_ACTIVE_BG).border_1().border_color(GLASS_ACTIVE_BORDER)
-        })
+        .when(is_current, |this| this.bg(t.accent_soft))
         .when(!is_current && (is_selected || is_checked), |this| {
-            this.bg(GLASS_BG).border_1().border_color(GLASS_BORDER_STRONG)
+            this.bg(t.surface_active)
         })
         .when(!is_current && !is_selected && !is_checked, |this| {
-            this.hover(|style| style.bg(GLASS_BG_SUBTLE))
+            this.hover(move |style| style.bg(t.surface_subtle))
         })
         .on_click(move |event, window, cx| {
             if event.click_count() >= 2 {
@@ -200,26 +199,26 @@ pub(crate) fn track_row(
         })
         .child(
             div()
-                .w(px(40.0))
+                .w(px(36.0))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .when(is_checked, |this| {
-                    this.child(Icon::new(IconName::SquareCheck).size(px(16.0)).text_color(PRIMARY))
+                    this.child(Icon::new(IconName::SquareCheck).size(px(16.0)).text_color(t.accent))
                 })
                 .when(!is_checked && batch, |this| {
-                    this.child(Icon::new(IconName::Square).size(px(16.0)).text_color(TEXT_FAINT))
+                    this.child(Icon::new(IconName::Square).size(px(16.0)).text_color(t.text_faint))
                 })
                 .when(!batch && is_current, |this| {
-                    this.child(audio_equalizer(is_playing, ("track_eq", index)))
+                    this.child(audio_equalizer_themed(is_playing, ("track_eq", index), t))
                 })
                 .when(!batch && !is_current, |this| {
                     this.child(
                         div()
-                            .text_xs()
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::NORMAL)
-                            .text_color(TEXT_FAINT)
+                            .text_color(t.text_faint)
                             .child(row.index.clone()),
                     )
                 }),
@@ -229,9 +228,38 @@ pub(crate) fn track_row(
                 .flex_1()
                 .min_w(px(0.0))
                 .flex_grow(8.0)
-                .gap(px(10.0))
+                .gap(px(12.0))
                 .items_center()
-                .child(song_cover(&row.cover, row.title.as_ref(), 36.0))
+                .child(
+                    div()
+                        .relative()
+                        .size(px(36.0))
+                        .flex_shrink_0()
+                        .child(song_cover_themed(&row.cover, row.title.as_ref(), 36.0, t))
+                        .when(!batch, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(px(6.0))
+                                    .bg(black_alpha(0.42))
+                                    .opacity(0.0)
+                                    .group_hover("track_row", |s| s.opacity(1.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        Icon::new(if is_current && is_playing {
+                                            IconName::Pause
+                                        } else {
+                                            IconName::Play
+                                        })
+                                        .size(px(14.0))
+                                        .text_color(crate::theme::hex_rgb(0xffffff)),
+                                    ),
+                            )
+                        }),
+                )
                 .child(
                     h_flex()
                         .flex_1()
@@ -240,17 +268,17 @@ pub(crate) fn track_row(
                         .items_center()
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(13.5))
                                 .font_weight(if is_current {
-                                    FontWeight::BOLD
+                                    FontWeight::SEMIBOLD
                                 } else {
                                     FontWeight::MEDIUM
                                 })
-                                .text_color(if is_current { TEXT_PRIMARY } else { TEXT_ON_SURFACE })
+                                .text_color(if is_current { t.accent } else { t.text_primary })
                                 .truncate()
                                 .child(row.title.clone()),
                         )
-                        .child(quality_badge(quality)),
+                        .child(quality_badge_themed(quality, t)),
                 ),
         )
         .child(
@@ -258,9 +286,9 @@ pub(crate) fn track_row(
                 .flex_1()
                 .min_w(px(0.0))
                 .flex_grow(5.0)
-                .text_xs()
-                .text_color(TEXT_MUTED)
-                .hover(|s| s.text_color(TEXT_PRIMARY))
+                .text_size(px(12.0))
+                .text_color(t.text_muted)
+                .hover(move |s| s.text_color(t.text_primary))
                 .truncate()
                 .child(row.singer.clone()),
         )
@@ -269,8 +297,8 @@ pub(crate) fn track_row(
                 .flex_1()
                 .min_w(px(0.0))
                 .flex_grow(5.0)
-                .text_xs()
-                .text_color(TEXT_FAINT)
+                .text_size(px(12.0))
+                .text_color(t.text_faint)
                 .truncate()
                 .child(row.album.clone()),
         )
@@ -281,7 +309,7 @@ pub(crate) fn track_row(
             let in_liked = ctx.in_liked;
 
             div()
-                .w(px(100.0))
+                .w(px(96.0))
                 .flex_shrink_0()
                 .h_full()
                 .relative()
@@ -293,10 +321,10 @@ pub(crate) fn track_row(
                     div()
                         .group_hover("track_row", |s| s.opacity(0.0))
                         .text_right()
-                        .text_xs()
-                        .text_color(TEXT_FAINT)
+                        .text_size(px(12.0))
+                        .text_color(t.text_faint)
                         .child(if song.duration_ms == 0 {
-                            skeleton_shimmer(34.0, 6.5, ("duration_skel", index))
+                            skeleton_shimmer_themed(34.0, 6.5, ("duration_skel", index), t)
                         } else {
                             div().child(row.duration.clone()).into_any_element()
                         }),

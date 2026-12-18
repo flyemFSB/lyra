@@ -4,19 +4,19 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use lyra_api::model::Song;
 
 use crate::bridge::{Backend, Msg};
 use crate::shell::AppShell;
 use crate::theme::{
-    APPLE_RED, APPLE_RED_BG, APPLE_RED_BORDER, GLASS_ACTIVE_BG, GLASS_BG, GLASS_BG_HOVER, GLASS_BG_SUBTLE,
-    GLASS_BORDER, GLASS_BORDER_STRONG, ON_PRIMARY, PRIMARY, PRIMARY_HOVER, TEXT_MUTED, TEXT_ON_SURFACE, TEXT_PRIMARY,
-    badge, friendly_error_message, ghost_pill_button, notice_with_icon, row_sizes, title,
+    ActionVariant, ActiveLyraTheme as _, RADIUS_LG, action_button, badge, friendly_error_message, hex_rgba,
+    notice_with_icon_themed, row_sizes, title_themed,
 };
 use crate::views::player::PlayerModel;
 use crate::views::tracks::{
-    RowContext, SelectCallback, TrackRow, build_rows, current_play_state, player_state_dirty, song_row,
+    RowContext, SelectCallback, TrackRow, build_rows, current_play_state, player_state_dirty, song_row, table_header,
 };
 
 pub(crate) struct DailyView {
@@ -131,83 +131,114 @@ impl DailyView {
 
 impl Render for DailyView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.lyra();
         let shell_fm = self.shell.clone();
         let shell_daily = self.shell.clone();
         let songs_daily = self.songs.clone();
 
-        let card_radio = v_flex()
+        let radio_bg = if t.dark {
+            linear_gradient(
+                135.0,
+                linear_color_stop(hex_rgba(0xf43f5e, 0.14), 0.0),
+                linear_color_stop(t.surface_subtle, 1.0),
+            )
+        } else {
+            linear_gradient(
+                135.0,
+                linear_color_stop(hex_rgba(0xfff1f2, 1.0), 0.0),
+                linear_color_stop(t.surface_subtle, 1.0),
+            )
+        };
+
+        let daily_bg = if t.dark {
+            linear_gradient(
+                135.0,
+                linear_color_stop(hex_rgba(0x2dd4bf, 0.12), 0.0),
+                linear_color_stop(t.surface_subtle, 1.0),
+            )
+        } else {
+            linear_gradient(
+                135.0,
+                linear_color_stop(hex_rgba(0xecfdf5, 0.85), 0.0),
+                linear_color_stop(t.surface_subtle, 1.0),
+            )
+        };
+
+        let card_radio = h_flex()
             .id("personal_fm_card")
             .role(Role::Button)
             .cursor_pointer()
             .flex_1()
-            .min_w(px(140.0))
-            .p_4()
-            .rounded(px(14.0))
-            .bg(GLASS_BG_SUBTLE)
-            .border_1()
-            .border_color(GLASS_BORDER)
-            .hover(|s| s.bg(GLASS_BG_HOVER).border_color(GLASS_BORDER_STRONG))
+            .max_w(px(380.0))
+            .h(px(76.0))
+            .px_4()
+            .gap(px(14.0))
+            .items_center()
+            .rounded(px(RADIUS_LG))
+            .bg(radio_bg)
+            .hover(move |s| s.bg(t.surface_hover))
             .on_click(move |_event, _window, cx| {
                 shell_fm.update(cx, AppShell::start_personal_fm).ok();
             })
             .child(
-                h_flex()
-                    .w_full()
-                    .justify_between()
-                    .items_start()
-                    .child(
-                        div()
-                            .w(px(40.0))
-                            .h(px(40.0))
-                            .rounded_full()
-                            .bg(APPLE_RED_BG)
-                            .border_1()
-                            .border_color(APPLE_RED_BORDER)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(IconName::Heart).size(px(19.0)).text_color(APPLE_RED)),
-                    )
-                    .child(
-                        div()
-                            .w(px(32.0))
-                            .h(px(32.0))
-                            .rounded_full()
-                            .bg(PRIMARY)
-                            .hover(|s| s.bg(PRIMARY_HOVER))
-                            .shadow_sm()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(IconName::Play).size(px(14.0)).text_color(ON_PRIMARY)),
-                    ),
+                div()
+                    .w(px(42.0))
+                    .h(px(42.0))
+                    .flex_shrink_0()
+                    .rounded(px(10.0))
+                    .bg(t.heart_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Heart).size(px(19.0)).text_color(t.heart)),
             )
             .child(
                 v_flex()
-                    .mt_3p5()
-                    .gap(px(3.0))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .gap(px(2.0))
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(TEXT_PRIMARY)
+                            .text_color(t.text_primary)
                             .child("红心漫游"),
                     )
-                    .child(div().text_xs().text_color(TEXT_MUTED).child("私人电台 · 随心畅听")),
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(t.text_muted)
+                            .child("私人电台 · 随心畅听"),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(34.0))
+                    .h(px(34.0))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(t.primary)
+                    .hover(move |s| s.bg(t.primary_hover))
+                    .shadow_xs()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Play).size(px(14.0)).text_color(t.on_primary)),
             );
 
-        let card_daily = v_flex()
+        let card_daily = h_flex()
             .id("daily_30_card")
             .role(Role::Button)
             .cursor_pointer()
             .flex_1()
-            .min_w(px(140.0))
-            .p_4()
-            .rounded(px(14.0))
-            .bg(GLASS_BG_SUBTLE)
-            .border_1()
-            .border_color(GLASS_BORDER)
-            .hover(|s| s.bg(GLASS_BG_HOVER).border_color(GLASS_BORDER_STRONG))
+            .max_w(px(380.0))
+            .h(px(76.0))
+            .px_4()
+            .gap(px(14.0))
+            .items_center()
+            .rounded(px(RADIUS_LG))
+            .bg(daily_bg)
+            .hover(move |s| s.bg(t.surface_hover))
             .on_click(move |_event, _window, cx| {
                 if !songs_daily.is_empty() {
                     shell_daily
@@ -216,55 +247,55 @@ impl Render for DailyView {
                 }
             })
             .child(
-                h_flex()
-                    .w_full()
-                    .justify_between()
-                    .items_start()
-                    .child(
-                        div()
-                            .w(px(40.0))
-                            .h(px(40.0))
-                            .rounded_full()
-                            .bg(GLASS_BG)
-                            .border_1()
-                            .border_color(GLASS_BORDER)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(IconName::Sparkles).size(px(19.0)).text_color(TEXT_PRIMARY)),
-                    )
-                    .child(
-                        div()
-                            .w(px(32.0))
-                            .h(px(32.0))
-                            .rounded_full()
-                            .bg(PRIMARY)
-                            .hover(|s| s.bg(PRIMARY_HOVER))
-                            .shadow_sm()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(IconName::Play).size(px(14.0)).text_color(ON_PRIMARY)),
-                    ),
+                div()
+                    .w(px(42.0))
+                    .h(px(42.0))
+                    .flex_shrink_0()
+                    .rounded(px(10.0))
+                    .bg(t.accent_soft)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Sparkles).size(px(19.0)).text_color(t.accent)),
             )
             .child(
                 v_flex()
-                    .mt_3p5()
-                    .gap(px(3.0))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .gap(px(2.0))
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(TEXT_PRIMARY)
+                            .text_color(t.text_primary)
                             .child("每日 30 首"),
                     )
-                    .child(div().text_xs().text_color(TEXT_MUTED).child("专属精选 · 每日更新")),
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(t.text_muted)
+                            .child("专属精选 · 每日更新"),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(34.0))
+                    .h(px(34.0))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(t.primary)
+                    .hover(move |s| s.bg(t.primary_hover))
+                    .shadow_xs()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(IconName::Play).size(px(14.0)).text_color(t.on_primary)),
             );
 
         let top_section = h_flex()
             .w_full()
-            .px_5()
-            .pt_4()
+            .px_6()
+            .pt_5()
             .pb_1()
             .gap(px(16.0))
             .items_center()
@@ -273,20 +304,20 @@ impl Render for DailyView {
 
         let mut list_header = h_flex()
             .w_full()
-            .px_5()
-            .pt_4()
+            .px_6()
+            .pt_5()
             .pb_2()
             .items_center()
             .justify_between()
             .child(
                 h_flex()
-                    .gap(px(10.0))
+                    .gap(px(8.0))
                     .items_center()
-                    .child(title("今日推荐"))
+                    .child(title_themed("今日推荐", t))
                     .child(badge(
                         format!("{} 首", self.songs.len()),
-                        GLASS_ACTIVE_BG,
-                        TEXT_ON_SURFACE,
+                        t.surface_subtle,
+                        t.text_muted,
                     )),
             );
 
@@ -294,22 +325,29 @@ impl Render for DailyView {
             let songs = self.songs.clone();
             let shell = self.shell.clone();
             list_header = list_header.child(
-                ghost_pill_button("play_all", Some(IconName::Play), "全部播放", false).on_click(
-                    move |_event, _window, cx| {
-                        shell
-                            .update(cx, |shell, cx| shell.play_queue(songs.clone(), 0, cx))
-                            .ok();
-                    },
-                ),
+                action_button(
+                    "play_all",
+                    ActionVariant::Primary,
+                    Some(IconName::Play),
+                    "全部播放",
+                    false,
+                    t,
+                )
+                .on_click(move |_event, _window, cx| {
+                    shell
+                        .update(cx, |shell, cx| shell.play_queue(songs.clone(), 0, cx))
+                        .ok();
+                }),
             );
         }
 
+        let has_tracks = !self.loading && self.error.is_none() && !self.songs.is_empty();
         let body = if self.loading {
-            notice_with_icon(IconName::RefreshCw, "正在加载每日推荐…")
+            notice_with_icon_themed(IconName::RefreshCw, "正在加载每日推荐…", t)
         } else if let Some(error) = &self.error {
-            notice_with_icon(IconName::CircleAlert, error.clone())
+            notice_with_icon_themed(IconName::CircleAlert, error.clone(), t)
         } else if self.songs.is_empty() {
-            notice_with_icon(IconName::Sparkles, "今日推荐已阅毕")
+            notice_with_icon_themed(IconName::Sparkles, "今日推荐已阅毕", t)
         } else {
             let this = cx.entity();
             let sizes = self.sizes.clone();
@@ -327,6 +365,7 @@ impl Render for DailyView {
                 sizes,
                 move |view, range, _window, cx| {
                     let app: &App = cx;
+                    let row_theme = app.lyra();
                     let (cur_hash, is_playing) = current_play_state(&view.player, app);
                     range
                         .map(|index| {
@@ -342,6 +381,7 @@ impl Render for DailyView {
                                     qualities: &qualities,
                                     checked: None,
                                     in_liked: false,
+                                    theme: row_theme,
                                 },
                                 cur_hash.as_deref(),
                                 is_playing,
@@ -395,12 +435,14 @@ impl Render for DailyView {
             ))
             .child(top_section)
             .child(list_header)
+            .when(has_tracks, |this| this.child(table_header(t)))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h(px(0.0))
-                    .px_2()
+                    .px_3()
+                    .py_1()
                     .vertical_scrollbar(&self.scroll_handle)
                     .child(body),
             )

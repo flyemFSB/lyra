@@ -231,8 +231,7 @@ fn normalise_duration(value: i64) -> u64 {
 fn scalar_of(value: Option<&Value>) -> String {
     value
         .filter(|v| !v.is_object() && !v.is_array())
-        .map(codec::as_str_cow)
-        .unwrap_or_default()
+        .map_or_default(codec::as_str_cow)
         .into_owned()
 }
 
@@ -407,8 +406,7 @@ impl StationClass {
             name: codec::pick_str(value, &["classname", "name", "class_name"]),
             count: codec::pick_u64(value, &["class_count", "count", "total"]),
             stations: codec::find_array(value, &["fmlist", "fm_list", "list"])
-                .map(|items| items.iter().filter_map(Station::from_value).collect())
-                .unwrap_or_default(),
+                .map_or_default(|items| items.iter().filter_map(Station::from_value).collect()),
         })
     }
 }
@@ -614,25 +612,23 @@ pub struct VipStatus {
 impl VipStatus {
     #[must_use]
     pub fn from_value(value: &Value) -> Self {
-        let entries = codec::find_array(value, &["busi_vip", "vip_list", "list"])
-            .map(|items| {
-                items
-                    .iter()
-                    .map(|item| {
-                        let is_vip = codec::pick_i64(item, &["is_vip"]) == 1;
-                        let end_time_str = codec::pick_str(item, &["vip_end_time", "end_time", "end"]);
-                        VipEntry {
-                            busi_type: codec::pick_str(item, &["busi_type", "busitype"]),
-                            product_type: codec::pick_str(item, &["product_type", "producttype"]),
-                            is_vip,
-                            begin_ms: parse_time_ms(item, &["vip_begin_time", "begin_time", "begin"]),
-                            end_ms: parse_time_ms(item, &["vip_end_time", "end_time", "end"]),
-                            end_time_str,
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let entries = codec::find_array(value, &["busi_vip", "vip_list", "list"]).map_or_default(|items| {
+            items
+                .iter()
+                .map(|item| {
+                    let is_vip = codec::pick_i64(item, &["is_vip"]) == 1;
+                    let end_time_str = codec::pick_str(item, &["vip_end_time", "end_time", "end"]);
+                    VipEntry {
+                        busi_type: codec::pick_str(item, &["busi_type", "busitype"]),
+                        product_type: codec::pick_str(item, &["product_type", "producttype"]),
+                        is_vip,
+                        begin_ms: parse_time_ms(item, &["vip_begin_time", "begin_time", "begin"]),
+                        end_ms: parse_time_ms(item, &["vip_end_time", "end_time", "end"]),
+                        end_time_str,
+                    }
+                })
+                .collect()
+        });
         Self { entries }
     }
 

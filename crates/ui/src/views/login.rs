@@ -8,9 +8,7 @@ use crate::bridge::{Backend, Msg};
 use crate::logo::lyra_logo_icon;
 use crate::shell::AppShell;
 use crate::theme::{
-    ERROR, GLASS_ACTIVE_BG, GLASS_ACTIVE_BORDER, GLASS_BG, GLASS_BG_ELEVATED, GLASS_BG_HOVER, GLASS_BORDER,
-    GLASS_BORDER_SUBTLE, ON_PRIMARY, PRIMARY, PRIMARY_HOVER, SUCCESS, TEXT_FAINT, TEXT_MUTED, TEXT_PRIMARY,
-    friendly_error_message, glass_modal, hex_rgb,
+    ActiveLyraTheme as _, LyraTheme, RADIUS_LG, RADIUS_MD, RADIUS_SM, friendly_error_message, glass_modal_themed,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -176,26 +174,26 @@ impl LoginView {
         cx.notify();
     }
 
-    fn field_style(focused: bool) -> Div {
+    fn field_style(focused: bool, t: LyraTheme) -> Div {
         h_flex()
             .w_full()
-            .h(px(48.0))
+            .h(px(44.0))
             .px(px(14.0))
-            .rounded(px(14.0))
+            .rounded(px(RADIUS_MD))
             .gap(px(10.0))
             .items_center()
-            .bg(if focused { GLASS_BG_ELEVATED } else { GLASS_BG })
+            .bg(if focused { t.elevated } else { t.surface_subtle })
             .border_1()
-            .border_color(if focused { GLASS_ACTIVE_BORDER } else { GLASS_BORDER })
-            .when(focused, gpui_kit::Styled::shadow_sm)
+            .border_color(if focused { t.border_strong } else { t.border_subtle })
+            .when(focused, gpui_kit::Styled::shadow_xs)
     }
 
-    fn status_element(&self) -> Option<AnyElement> {
+    fn status_element(&self, t: LyraTheme) -> Option<AnyElement> {
         let (kind, text) = self.status.as_ref()?;
         let (fg, icon) = match kind {
-            StatusKind::Info => (TEXT_MUTED, IconName::Sparkles),
-            StatusKind::Success => (SUCCESS, IconName::Check),
-            StatusKind::Error => (ERROR, IconName::CircleAlert),
+            StatusKind::Info => (t.text_muted, IconName::Sparkles),
+            StatusKind::Success => (t.success, IconName::Check),
+            StatusKind::Error => (t.danger, IconName::CircleAlert),
         };
         Some(
             h_flex()
@@ -218,37 +216,36 @@ impl LoginView {
 
 impl Render for LoginView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.lyra();
         let can_send = !self.sending && !self.logging_in;
         let send_label = SharedString::new_static("获取验证码");
-        let code_action_color = if can_send { TEXT_PRIMARY } else { TEXT_FAINT };
-        let status = self.status_element();
+        let code_action_color = if can_send { t.text_primary } else { t.text_faint };
+        let status = self.status_element(t);
         let shell = self.shell.clone();
 
-        glass_modal()
+        glass_modal_themed(t)
             .relative()
             .flex()
             .flex_col()
-            .w(px(408.0))
-            .rounded(px(24.0))
-            .pt(px(32.0))
-            .px(px(32.0))
-            .pb(px(32.0))
-            .gap(px(24.0))
+            .w(px(400.0))
+            .rounded(px(RADIUS_LG))
+            .p(px(28.0))
+            .gap(px(20.0))
             .child(
                 div()
                     .id("login_close")
                     .role(Role::Button)
                     .absolute()
-                    .top(px(16.0))
-                    .right(px(16.0))
+                    .top(px(14.0))
+                    .right(px(14.0))
                     .cursor_pointer()
                     .size(px(30.0))
-                    .rounded_full()
+                    .rounded(px(RADIUS_MD))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(TEXT_FAINT)
-                    .hover(|style| style.bg(GLASS_BG_HOVER).text_color(TEXT_PRIMARY))
+                    .text_color(t.text_faint)
+                    .hover(move |style| style.bg(t.surface_hover).text_color(t.text_primary))
                     .on_click(cx.listener(move |_view, _event, _window, cx| {
                         shell.update(cx, AppShell::close_login).ok();
                     }))
@@ -259,19 +256,19 @@ impl Render for LoginView {
                     .w_full()
                     .items_center()
                     .gap(px(8.0))
-                    .child(lyra_logo_icon(46.0))
+                    .child(lyra_logo_icon(44.0))
                     .child(
                         div()
                             .mt_1()
                             .text_size(px(20.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(TEXT_PRIMARY)
+                            .text_color(t.text_primary)
                             .child("登录 Lyra音乐"),
                     )
                     .child(
                         div()
                             .text_size(px(12.0))
-                            .text_color(TEXT_MUTED)
+                            .text_color(t.text_muted)
                             .child("使用手机号验证码快捷登录"),
                     ),
             )
@@ -280,15 +277,15 @@ impl Render for LoginView {
                     .w_full()
                     .gap(px(12.0))
                     .child(
-                        Self::field_style(self.mobile_focused)
+                        Self::field_style(self.mobile_focused, t)
                             .child(
                                 div()
                                     .text_size(px(13.0))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(TEXT_PRIMARY)
+                                    .text_color(t.text_primary)
                                     .child("+86"),
                             )
-                            .child(div().w(px(1.0)).h(px(16.0)).bg(GLASS_BORDER_SUBTLE))
+                            .child(div().w(px(1.0)).h(px(16.0)).bg(t.border))
                             .child(
                                 div()
                                     .flex_1()
@@ -297,11 +294,15 @@ impl Render for LoginView {
                             ),
                     )
                     .child(
-                        Self::field_style(self.code_focused)
+                        Self::field_style(self.code_focused, t)
                             .child(
                                 Icon::new(IconName::KeyRound)
                                     .size(px(14.0))
-                                    .text_color(if self.code_focused { TEXT_PRIMARY } else { TEXT_FAINT }),
+                                    .text_color(if self.code_focused {
+                                        t.text_primary
+                                    } else {
+                                        t.text_faint
+                                    }),
                             )
                             .child(
                                 div()
@@ -316,13 +317,13 @@ impl Render for LoginView {
                                     .flex_shrink_0()
                                     .px(px(10.0))
                                     .py(px(5.0))
-                                    .rounded(px(8.0))
+                                    .rounded(px(RADIUS_SM))
                                     .text_size(px(12.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(code_action_color)
                                     .when(can_send, |this| {
                                         this.cursor_pointer()
-                                            .hover(|style| style.bg(GLASS_ACTIVE_BG))
+                                            .hover(move |style| style.bg(t.surface_hover))
                                             .on_click(cx.listener(|this, _event, _window, cx| this.send_code(cx)))
                                     })
                                     .when(!can_send, gpui_kit::Styled::cursor_default)
@@ -335,24 +336,24 @@ impl Render for LoginView {
                             .role(Role::Button)
                             .mt_1()
                             .w_full()
-                            .h(px(48.0))
-                            .rounded(px(14.0))
+                            .h(px(42.0))
+                            .rounded(px(RADIUS_MD))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(if self.logging_in { hex_rgb(0x8e8e93) } else { PRIMARY })
-                            .shadow_lg()
+                            .bg(if self.logging_in { t.disabled_bg } else { t.primary })
+                            .shadow_sm()
                             .when(!self.logging_in, |this| {
                                 this.cursor_pointer()
-                                    .hover(|style| style.bg(PRIMARY_HOVER))
+                                    .hover(move |style| style.bg(t.primary_hover))
                                     .on_click(cx.listener(|this, _event, _window, cx| this.submit(cx)))
                             })
                             .when(self.logging_in, gpui_kit::Styled::cursor_default)
                             .child(
                                 div()
-                                    .text_size(px(14.0))
+                                    .text_size(px(13.5))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(ON_PRIMARY)
+                                    .text_color(if self.logging_in { t.disabled_fg } else { t.on_primary })
                                     .child(if self.logging_in { "正在登录…" } else { "登录" }),
                             ),
                     )

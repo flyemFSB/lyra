@@ -66,7 +66,7 @@ pub fn pick<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
 
 #[must_use]
 pub fn pick_str(value: &Value, keys: &[&str]) -> String {
-    pick(value, keys).map(as_str).unwrap_or_default()
+    pick(value, keys).map_or_default(as_str)
 }
 
 #[must_use]
@@ -76,12 +76,12 @@ pub fn pick_str_cow<'a>(value: &'a Value, keys: &[&str]) -> Cow<'a, str> {
 
 #[must_use]
 pub fn pick_i64(value: &Value, keys: &[&str]) -> i64 {
-    pick(value, keys).map(as_i64).unwrap_or_default()
+    pick(value, keys).map_or_default(as_i64)
 }
 
 #[must_use]
 pub fn pick_u64(value: &Value, keys: &[&str]) -> u64 {
-    pick(value, keys).map(as_u64).unwrap_or_default()
+    pick(value, keys).map_or_default(as_u64)
 }
 
 #[must_use]
@@ -98,8 +98,7 @@ pub fn pick_str_paths(value: &Value, paths: &[&[&str]]) -> String {
     paths
         .iter()
         .find_map(|path| pick_path(value, path))
-        .map(as_str)
-        .unwrap_or_default()
+        .map_or_default(as_str)
 }
 
 #[must_use]
@@ -115,8 +114,7 @@ pub fn pick_i64_paths(value: &Value, paths: &[&[&str]]) -> i64 {
     paths
         .iter()
         .find_map(|path| pick_path(value, path))
-        .map(as_i64)
-        .unwrap_or_default()
+        .map_or_default(as_i64)
 }
 
 #[must_use]
@@ -124,8 +122,7 @@ pub fn pick_u64_paths(value: &Value, paths: &[&[&str]]) -> u64 {
     paths
         .iter()
         .find_map(|path| pick_path(value, path))
-        .map(as_u64)
-        .unwrap_or_default()
+        .map_or_default(as_u64)
 }
 
 fn walk<'a>(root: &'a Value, mut visit: impl FnMut(&'a str, &'a Value, u8) -> bool) {
@@ -172,17 +169,17 @@ pub fn find<'a>(root: &'a Value, keys: &[&str]) -> Option<&'a Value> {
 
 #[must_use]
 pub fn find_str(root: &Value, keys: &[&str]) -> String {
-    find(root, keys).map(as_str).unwrap_or_default()
+    find(root, keys).map_or_default(as_str)
 }
 
 #[must_use]
 pub fn find_i64(root: &Value, keys: &[&str]) -> i64 {
-    find(root, keys).map(as_i64).unwrap_or_default()
+    find(root, keys).map_or_default(as_i64)
 }
 
 #[must_use]
 pub fn find_u64(root: &Value, keys: &[&str]) -> u64 {
-    find(root, keys).map(as_u64).unwrap_or_default()
+    find(root, keys).map_or_default(as_u64)
 }
 
 #[must_use]

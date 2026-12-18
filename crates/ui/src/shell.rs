@@ -6,18 +6,18 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{
+    Disableable as _, Icon, Sizable as _, VirtualListScrollHandle, h_flex, v_flex, v_virtual_list,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use lyra_api::model::{Page, Song};
 
 use crate::bridge::{Backend, Msg, Nav};
 use crate::theme::{
-    ACCENT_INK, APPLE_RED, APPLE_RED_BG, APPLE_RED_BORDER, ERROR, ERROR_BG, GLASS_ACTIVE_BG, GLASS_ACTIVE_BORDER,
-    GLASS_BG, GLASS_BG_ELEVATED, GLASS_BG_HOVER, GLASS_BG_SUBTLE, GLASS_BORDER, GLASS_BORDER_STRONG,
-    GLASS_BORDER_SUBTLE, GLASS_MODAL_BG, ON_PRIMARY, PRIMARY, SUCCESS, SUCCESS_BG, SURFACE, TEXT_FAINT, TEXT_MUTED,
-    TEXT_ON_SURFACE, TEXT_PRIMARY, badge, black_alpha, cover_box, friendly_error_message, glass_modal, hex_rgb,
-    main_card, notice, notice_with_icon, quality_badge, song_cover,
+    ActionVariant, ActiveLyraTheme as _, LyraTheme, RADIUS_LG, RADIUS_MD, RADIUS_SM, action_button, badge,
+    cover_box_themed, friendly_error_message, glass_modal_themed, hex_rgb, main_card_themed, notice_themed,
+    notice_with_icon_themed, quality_badge_themed, row_sizes, song_cover_themed,
 };
 use crate::views::daily::DailyView;
 use crate::views::login::LoginView;
@@ -64,6 +64,7 @@ pub(crate) struct AppShell {
     views: Option<Views>,
     toast: Option<SharedString>,
     show_queue: bool,
+    queue_scroll_handle: VirtualListScrollHandle,
     closing_lyrics: bool,
     closing_lyrics_seq: u64,
     lyrics_close_task: Option<Task<()>>,
@@ -94,23 +95,21 @@ pub(crate) struct AppShell {
     _drain: Task<()>,
 }
 
-fn avatar_placeholder(logged_in: bool) -> AnyElement {
+fn avatar_placeholder(logged_in: bool, t: LyraTheme) -> AnyElement {
     div()
         .w(px(26.0))
         .h(px(26.0))
         .flex_shrink_0()
         .rounded_full()
-        .bg(if logged_in { GLASS_ACTIVE_BG } else { GLASS_BG })
-        .border_1()
-        .border_color(if logged_in { GLASS_ACTIVE_BORDER } else { GLASS_BORDER })
+        .bg(if logged_in { t.surface_active } else { t.surface_subtle })
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            Icon::new(IconName::User)
-                .size(px(13.0))
-                .text_color(if logged_in { TEXT_PRIMARY } else { TEXT_MUTED }),
-        )
+        .child(Icon::new(IconName::User).size(px(13.0)).text_color(if logged_in {
+            t.text_primary
+        } else {
+            t.text_muted
+        }))
         .into_any_element()
 }
 
@@ -152,6 +151,7 @@ impl AppShell {
             views: None,
             toast: None,
             show_queue: false,
+            queue_scroll_handle: VirtualListScrollHandle::new(),
             closing_lyrics: false,
             closing_lyrics_seq: 1,
             lyrics_close_task: None,
@@ -961,8 +961,13 @@ impl AppShell {
     }
 
     fn top_header(&self, window: &mut Window, cx: &Context<Self>) -> impl IntoElement {
+        let t = cx.lyra();
         let is_search = self.nav == Nav::Search;
         let search_highlighted = is_search || self.top_search_focused;
+        let search_empty = self
+            .top_search
+            .as_ref()
+            .is_none_or(|state| state.read(cx).value().is_empty());
         let can_go_back = self.history_idx > 0;
         let can_go_forward = self.history_idx + 1 < self.history.len();
         let is_maximized = window.is_maximized();
@@ -971,7 +976,7 @@ impl AppShell {
             .w_full()
             .h(px(48.0))
             .pl_2()
-            .bg(SURFACE)
+            .bg(t.canvas)
             .items_center()
             .child(
                 h_flex()
@@ -982,7 +987,7 @@ impl AppShell {
                             .ghost()
                             .small()
                             .icon(IconName::ChevronLeft)
-                            .tooltip("后退")
+                            .tooltip("后退 (Alt+←)")
                             .disabled(!can_go_back)
                             .on_click(cx.listener(|shell, _event, _window, cx| shell.go_back(cx))),
                     )
@@ -991,15 +996,16 @@ impl AppShell {
                             .ghost()
                             .small()
                             .icon(IconName::ChevronRight)
-                            .tooltip("前进")
+                            .tooltip("前进 (Alt+→)")
                             .disabled(!can_go_forward)
                             .on_click(cx.listener(|shell, _event, _window, cx| shell.go_forward(cx))),
                     ),
             )
             .child({
                 div()
-                    .w(px(280.0))
-                    .h(px(34.0))
+                    .relative()
+                    .w(px(320.0))
+                    .h(px(32.0))
                     .ml_3()
                     .when_some(self.top_search.as_ref(), |this, search_state| {
                         this.child(
@@ -1008,24 +1014,45 @@ impl AppShell {
                                 .w_full()
                                 .h_full()
                                 .px_3()
-                                .rounded(px(999.0))
+                                .rounded(px(RADIUS_MD))
                                 .bg(if search_highlighted {
-                                    GLASS_BG_ELEVATED
+                                    t.elevated
                                 } else {
-                                    GLASS_BG
+                                    t.surface_subtle
                                 })
-                                .border_1()
-                                .border_color(if search_highlighted {
-                                    GLASS_ACTIVE_BORDER
-                                } else {
-                                    GLASS_BORDER
+                                .when(search_highlighted, |s| s.border_1().border_color(t.border_strong))
+                                .when(!search_highlighted, |s| {
+                                    s.border_1()
+                                        .border_color(if t.dark { t.border_subtle } else { t.surface_subtle })
                                 })
                                 .prefix(
                                     Icon::new(IconName::Search)
                                         .size(px(14.0))
-                                        .text_color(if search_highlighted { TEXT_PRIMARY } else { TEXT_FAINT }),
+                                        .text_color(if search_highlighted {
+                                            t.text_primary
+                                        } else {
+                                            t.text_faint
+                                        }),
                                 )
                                 .cleanable(true),
+                        )
+                    })
+                    .when(search_empty && !self.top_search_focused, |this| {
+                        this.child(
+                            div()
+                                .absolute()
+                                .right(px(8.0))
+                                .top(px(6.0))
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(4.0))
+                                .bg(t.surface)
+                                .border_1()
+                                .border_color(t.border_subtle)
+                                .text_size(px(10.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_faint)
+                                .child("Ctrl K"),
                         )
                     })
             })
@@ -1044,8 +1071,8 @@ impl AppShell {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .text_color(TEXT_MUTED)
-                            .hover(|s| s.bg(GLASS_BG_HOVER).text_color(TEXT_PRIMARY))
+                            .text_color(t.text_muted)
+                            .hover(move |s| s.bg(t.surface_hover).text_color(t.text_primary))
                             .window_control_area(WindowControlArea::Min)
                             .on_click(|_event, window, _cx| {
                                 window.minimize_window();
@@ -1061,8 +1088,8 @@ impl AppShell {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .text_color(TEXT_MUTED)
-                            .hover(|s| s.bg(GLASS_BG_HOVER).text_color(TEXT_PRIMARY))
+                            .text_color(t.text_muted)
+                            .hover(move |s| s.bg(t.surface_hover).text_color(t.text_primary))
                             .window_control_area(WindowControlArea::Max)
                             .on_click(|_event, window, _cx| {
                                 window.zoom_window();
@@ -1085,8 +1112,8 @@ impl AppShell {
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .text_color(TEXT_MUTED)
-                            .hover(|s| s.bg(hex_rgb(0xe81123)).text_color(ON_PRIMARY))
+                            .text_color(t.text_muted)
+                            .hover(|s| s.bg(hex_rgb(0xe81123)).text_color(hex_rgb(0xffffff)))
                             .window_control_area(WindowControlArea::Close)
                             .on_click(|_event, window, _cx| {
                                 window.remove_window();
@@ -1097,49 +1124,48 @@ impl AppShell {
     }
 
     fn sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = cx.lyra();
         let mut column = v_flex()
             .id("sidebar")
-            .w(px(210.0))
+            .w(px(216.0))
             .h_full()
-            .px_2p5()
+            .px_3()
             .py_2()
-            .gap(px(8.0))
-            .bg(SURFACE);
+            .gap(px(12.0))
+            .bg(t.canvas);
 
         column = column.child(
             div()
                 .w_full()
                 .window_control_area(WindowControlArea::Drag)
-                .child(crate::logo::lyra_brand_header()),
+                .child(crate::logo::lyra_brand_header(t)),
         );
 
         let nav_items = [(Nav::Daily, IconName::Compass, "发现")];
 
-        let mut nav_column = v_flex().w_full().gap(px(4.0));
+        let mut nav_column = v_flex().w_full().gap(px(2.0));
         for (idx, (nav, icon, label)) in nav_items.into_iter().enumerate() {
             let active = self.nav == nav;
             let btn = div()
                 .id(("side_nav", idx))
+                .relative()
                 .role(Role::Button)
                 .cursor_pointer()
                 .w_full()
-                .h(px(36.0))
+                .h(px(34.0))
                 .px_3()
-                .rounded(px(10.0))
+                .rounded(px(RADIUS_MD))
                 .flex()
                 .items_center()
                 .gap(px(10.0))
                 .when(active, |this| {
-                    this.bg(GLASS_BG_ELEVATED)
-                        .border_1()
-                        .border_color(GLASS_BORDER)
-                        .text_color(TEXT_PRIMARY)
+                    this.bg(t.surface_active)
+                        .text_color(t.text_primary)
                         .font_weight(FontWeight::SEMIBOLD)
-                        .shadow_sm()
                 })
                 .when(!active, |this| {
-                    this.text_color(TEXT_MUTED)
-                        .hover(|s| s.bg(GLASS_BG_HOVER).text_color(TEXT_PRIMARY))
+                    this.text_color(t.text_muted)
+                        .hover(move |s| s.bg(t.surface_hover).text_color(t.text_primary))
                 })
                 .on_click(cx.listener(move |shell, _event, _window, cx| {
                     if !shell.logged_in {
@@ -1149,12 +1175,24 @@ impl AppShell {
                     }
                     shell.set_nav(nav, cx);
                 }))
+                .when(active, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px(8.0))
+                            .w(px(3.0))
+                            .h(px(18.0))
+                            .rounded_full()
+                            .bg(t.accent),
+                    )
+                })
                 .child(
                     Icon::new(icon)
                         .size(px(15.0))
-                        .text_color(if active { TEXT_PRIMARY } else { TEXT_MUTED }),
+                        .text_color(if active { t.accent } else { t.text_muted }),
                 )
-                .child(div().text_xs().child(label));
+                .child(div().text_size(px(12.5)).child(label));
 
             nav_column = nav_column.child(btn);
         }
@@ -1174,15 +1212,6 @@ impl AppShell {
                     (Arc::default(), Arc::default(), None, false)
                 };
 
-            let playlist_section_header = h_flex().w_full().pt_3().pb_1().px_2().items_center().child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(TEXT_FAINT)
-                    .child("我的歌单"),
-            );
-            column = column.child(playlist_section_header);
-
             macro_rules! render_entry {
                 ($entry:expr) => {{
                     let index = $entry.index;
@@ -1193,53 +1222,68 @@ impl AppShell {
 
                     div()
                         .id(("sidebar_playlist", index))
+                        .relative()
                         .role(Role::Button)
                         .w_full()
-                        .px_2()
+                        .px_2p5()
                         .py(px(5.0))
-                        .rounded(px(10.0))
+                        .rounded(px(RADIUS_MD))
                         .cursor_pointer()
                         .flex()
                         .items_center()
                         .gap(px(8.0))
                         .when(active, |this| {
-                            this.bg(GLASS_BG_ELEVATED)
-                                .border_1()
-                                .border_color(GLASS_BORDER)
-                                .text_color(TEXT_PRIMARY)
+                            this.bg(t.surface_active)
+                                .text_color(t.text_primary)
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .shadow_xs()
                         })
                         .when(!active, |this| {
-                            this.text_color(TEXT_MUTED)
-                                .hover(|style| style.bg(GLASS_BG_HOVER).text_color(TEXT_PRIMARY))
+                            this.text_color(t.text_muted)
+                                .hover(move |style| style.bg(t.surface_hover).text_color(t.text_primary))
                         })
                         .on_click(cx.listener(move |shell, _event, _window, cx| {
                             shell.select_playlist(index, cx);
                         }))
+                        .when(active, |this| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .left(px(0.0))
+                                    .top(px(8.0))
+                                    .w(px(3.0))
+                                    .h(px(18.0))
+                                    .rounded_full()
+                                    .bg(t.accent),
+                            )
+                        })
                         .child(if is_liked {
                             div()
-                                .w(px(26.0))
-                                .h(px(26.0))
+                                .w(px(24.0))
+                                .h(px(24.0))
                                 .flex_shrink_0()
-                                .rounded(px(7.0))
-                                .bg(APPLE_RED_BG)
-                                .border_1()
-                                .border_color(APPLE_RED_BORDER)
+                                .rounded(px(RADIUS_SM))
+                                .bg(t.heart_bg)
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(Icon::new(IconName::Heart).size(px(13.0)).text_color(APPLE_RED))
+                                .child(Icon::new(IconName::Heart).size(px(13.0)).text_color(t.heart))
                                 .into_any_element()
                         } else {
-                            cover_box(&name, 26.0).into_any_element()
+                            cover_box_themed(&name, 24.0, t).into_any_element()
                         })
-                        .child(div().flex_1().min_w(px(0.0)).text_xs().truncate().child(name))
                         .child(
                             div()
-                                .text_size(px(10.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(if active { TEXT_ON_SURFACE } else { TEXT_FAINT })
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(12.0))
+                                .truncate()
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(if active { t.text_secondary } else { t.text_faint })
                                 .child(count),
                         )
                 }};
@@ -1248,20 +1292,20 @@ impl AppShell {
             let mut playlist_tree = v_flex().w_full().gap(px(4.0));
 
             if loading_playlists && created_entries.is_empty() && collected_entries.is_empty() {
-                playlist_tree = playlist_tree.child(notice_with_icon(IconName::RefreshCw, "加载歌单…"));
+                playlist_tree = playlist_tree.child(notice_with_icon_themed(IconName::RefreshCw, "加载歌单…", t));
             } else {
                 let created_count = created_entries.len();
                 let is_created_open = self.created_playlists_expanded;
                 let created_header = h_flex()
                     .id("accordion_created_header")
                     .w_full()
-                    .py(px(5.0))
+                    .py(px(4.0))
                     .px_2()
-                    .rounded(px(8.0))
+                    .rounded(px(RADIUS_SM))
                     .items_center()
                     .justify_between()
                     .cursor_pointer()
-                    .hover(|h| h.bg(GLASS_BG_HOVER))
+                    .hover(move |h| h.bg(t.surface_hover))
                     .on_click(cx.listener(|shell, _event, _window, cx| {
                         shell.created_playlists_expanded = !shell.created_playlists_expanded;
                         cx.notify();
@@ -1277,34 +1321,34 @@ impl AppShell {
                                     IconName::ChevronRight
                                 })
                                 .size(px(12.0))
-                                .text_color(TEXT_FAINT),
+                                .text_color(t.text_faint),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(TEXT_MUTED)
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_faint)
                                     .child("创建的歌单"),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(px(10.0))
-                            .text_color(TEXT_FAINT)
+                            .text_size(px(10.5))
+                            .text_color(t.text_faint)
                             .child(format!("{created_count}")),
                     );
 
                 playlist_tree = playlist_tree.child(created_header);
 
                 if is_created_open {
-                    let mut created_list = v_flex().w_full().pl(px(16.0)).gap(px(2.0));
+                    let mut created_list = v_flex().w_full().pl_1().gap(px(2.0));
                     if created_entries.is_empty() && !loading_playlists {
                         created_list = created_list.child(
                             div()
                                 .py_1()
                                 .px_2()
-                                .text_size(px(11.0))
-                                .text_color(TEXT_FAINT)
+                                .text_size(px(11.5))
+                                .text_color(t.text_faint)
                                 .child("暂无创建歌单"),
                         );
                     } else {
@@ -1320,14 +1364,14 @@ impl AppShell {
                 let collected_header = h_flex()
                     .id("accordion_collected_header")
                     .w_full()
-                    .mt_1()
-                    .py(px(5.0))
+                    .mt_3()
+                    .py(px(4.0))
                     .px_2()
-                    .rounded(px(8.0))
+                    .rounded(px(RADIUS_SM))
                     .items_center()
                     .justify_between()
                     .cursor_pointer()
-                    .hover(|h| h.bg(GLASS_BG_HOVER))
+                    .hover(move |h| h.bg(t.surface_hover))
                     .on_click(cx.listener(|shell, _event, _window, cx| {
                         shell.collected_playlists_expanded = !shell.collected_playlists_expanded;
                         cx.notify();
@@ -1343,34 +1387,34 @@ impl AppShell {
                                     IconName::ChevronRight
                                 })
                                 .size(px(12.0))
-                                .text_color(TEXT_FAINT),
+                                .text_color(t.text_faint),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(TEXT_MUTED)
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_faint)
                                     .child("收藏的歌单"),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(px(10.0))
-                            .text_color(TEXT_FAINT)
+                            .text_size(px(10.5))
+                            .text_color(t.text_faint)
                             .child(format!("{collected_count}")),
                     );
 
                 playlist_tree = playlist_tree.child(collected_header);
 
                 if is_collected_open {
-                    let mut collected_list = v_flex().w_full().pl(px(16.0)).gap(px(2.0));
+                    let mut collected_list = v_flex().w_full().pl_1().gap(px(2.0));
                     if collected_entries.is_empty() && !loading_playlists {
                         collected_list = collected_list.child(
                             div()
                                 .py_1()
                                 .px_2()
-                                .text_size(px(11.0))
-                                .text_color(TEXT_FAINT)
+                                .text_size(px(11.5))
+                                .text_color(t.text_faint)
                                 .child("暂无收藏歌单"),
                         );
                     } else {
@@ -1395,31 +1439,29 @@ impl AppShell {
             column = column.child(
                 v_flex()
                     .w_full()
-                    .mt_3()
+                    .mt_2()
                     .px_3()
                     .py_3()
                     .gap(px(6.0))
-                    .rounded(px(14.0))
-                    .bg(GLASS_BG_SUBTLE)
-                    .border_1()
-                    .border_color(GLASS_BORDER)
+                    .rounded(px(RADIUS_LG))
+                    .bg(t.surface_subtle)
                     .child(
                         h_flex()
                             .gap(px(6.0))
                             .items_center()
-                            .child(Icon::new(IconName::Heart).size(px(13.0)).text_color(APPLE_RED))
+                            .child(Icon::new(IconName::Heart).size(px(13.0)).text_color(t.heart))
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(TEXT_PRIMARY)
+                                    .text_color(t.text_primary)
                                     .child("登录后同步你的歌单"),
                             ),
                     )
                     .child(
                         div()
                             .text_size(px(11.0))
-                            .text_color(TEXT_FAINT)
+                            .text_color(t.text_faint)
                             .child("创建与收藏的歌单会显示在这里"),
                     ),
             );
@@ -1439,30 +1481,26 @@ impl AppShell {
                     .flex_shrink_0()
                     .rounded_full()
                     .object_fit(ObjectFit::Cover)
-                    .with_fallback(move || avatar_placeholder(logged_in))
+                    .with_fallback(move || avatar_placeholder(logged_in, t))
                     .into_any_element()
             }
-            None => avatar_placeholder(self.logged_in),
+            None => avatar_placeholder(self.logged_in, t),
         };
 
         let is_settings = self.nav == Nav::Settings;
         let user_settings_btn = div()
             .id("sidebar_user_capsule")
+            .relative()
             .role(Role::Button)
             .cursor_pointer()
             .w_full()
-            .h(px(38.0))
+            .h(px(36.0))
             .flex()
             .items_center()
-            .px_2()
-            .rounded(px(10.0))
-            .when(is_settings, |s| {
-                s.bg(GLASS_BG_ELEVATED)
-                    .border_1()
-                    .border_color(GLASS_BORDER)
-                    .shadow_xs()
-            })
-            .when(!is_settings, |s| s.hover(|h| h.bg(GLASS_BG_HOVER)))
+            .px_2p5()
+            .rounded(px(RADIUS_MD))
+            .when(is_settings, |s| s.bg(t.surface_active))
+            .when(!is_settings, |s| s.hover(move |h| h.bg(t.surface_hover)))
             .on_click(cx.listener(|shell, _event, _window, cx| {
                 if shell.logged_in {
                     shell.set_nav(Nav::Settings, cx);
@@ -1470,6 +1508,18 @@ impl AppShell {
                     shell.open_login(cx);
                 }
             }))
+            .when(is_settings, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(9.0))
+                        .w(px(3.0))
+                        .h(px(18.0))
+                        .rounded_full()
+                        .bg(t.accent),
+                )
+            })
             .child(
                 h_flex()
                     .w_full()
@@ -1480,16 +1530,20 @@ impl AppShell {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if is_settings { TEXT_PRIMARY } else { TEXT_ON_SURFACE })
+                            .text_size(px(12.0))
+                            .font_weight(if is_settings {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(if is_settings { t.text_primary } else { t.text_secondary })
                             .truncate()
                             .child(username),
                     )
                     .child(Icon::new(IconName::Settings).size(px(14.0)).text_color(if is_settings {
-                        TEXT_PRIMARY
+                        t.accent
                     } else {
-                        TEXT_FAINT
+                        t.text_faint
                     })),
             );
 
@@ -1497,7 +1551,7 @@ impl AppShell {
             .w_full()
             .pt_2()
             .border_t_1()
-            .border_color(GLASS_BORDER_SUBTLE)
+            .border_color(t.border_subtle)
             .child(user_settings_btn);
 
         column = column.child(bottom_bar);
@@ -1505,6 +1559,7 @@ impl AppShell {
     }
 
     fn toast_element(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let t = cx.lyra();
         let text = self.toast.clone()?;
         let toast_id = ("top_toast_entrance", self.toast_seq);
         let shell = cx.entity().downgrade();
@@ -1524,11 +1579,11 @@ impl AppShell {
             || text.contains("已从");
 
         let (icon_name, icon_col, icon_bg) = if is_error {
-            (IconName::CircleAlert, ERROR, ERROR_BG)
+            (IconName::CircleAlert, t.danger, t.danger_bg)
         } else if is_success {
-            (IconName::Check, SUCCESS, SUCCESS_BG)
+            (IconName::Check, t.success, t.success_bg)
         } else {
-            (IconName::Sparkles, TEXT_PRIMARY, GLASS_ACTIVE_BG)
+            (IconName::Sparkles, t.accent, t.accent_soft)
         };
 
         let content = h_flex()
@@ -1540,10 +1595,10 @@ impl AppShell {
             .pr(px(10.0))
             .py(px(7.0))
             .max_w(px(520.0))
-            .rounded(px(999.0))
-            .bg(GLASS_MODAL_BG)
+            .rounded(px(RADIUS_LG))
+            .bg(t.modal_bg)
             .border_1()
-            .border_color(GLASS_BORDER_STRONG)
+            .border_color(t.border)
             .shadow_xl()
             .child(
                 div()
@@ -1558,9 +1613,9 @@ impl AppShell {
             )
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(TEXT_PRIMARY)
+                    .text_color(t.text_primary)
                     .truncate()
                     .child(text),
             )
@@ -1575,8 +1630,8 @@ impl AppShell {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_color(TEXT_FAINT)
-                    .hover(|s| s.bg(GLASS_BG_HOVER).text_color(TEXT_PRIMARY))
+                    .text_color(t.text_faint)
+                    .hover(move |s| s.bg(t.surface_hover).text_color(t.text_primary))
                     .on_click(move |_event, _window, cx| {
                         shell.update(cx, AppShell::dismiss_toast).ok();
                     })
@@ -1600,9 +1655,10 @@ impl AppShell {
     }
 
     fn row_menu_overlay(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let t = cx.lyra();
         let menu = self.row_menu.as_ref()?;
         let viewport = window.viewport_size();
-        let width = 156.0_f32;
+        let width = 160.0_f32;
         let height = if menu.listid.is_some() { 76.0 } else { 44.0 };
         let x = f32::from(menu.position.x);
         let y = f32::from(menu.position.y);
@@ -1626,17 +1682,21 @@ impl AppShell {
                 .h(px(32.0))
                 .px_2p5()
                 .gap(px(8.0))
-                .rounded(px(8.0))
+                .rounded(px(RADIUS_SM))
                 .flex()
                 .items_center()
-                .text_xs()
-                .text_color(TEXT_PRIMARY)
-                .hover(|s| s.bg(GLASS_BG_HOVER))
+                .text_size(px(12.0))
+                .text_color(t.text_primary)
+                .hover(move |s| s.bg(t.surface_hover))
                 .on_click(cx.listener(move |shell, _event, _window, cx| {
                     shell.row_menu = None;
                     shell.open_add_to(vec![song.clone()], cx);
                 }))
-                .child(Icon::new(IconName::ListPlus).size(px(13.0)).text_color(ACCENT_INK))
+                .child(
+                    Icon::new(IconName::ListPlus)
+                        .size(px(13.0))
+                        .text_color(t.text_secondary),
+                )
                 .child("添加到歌单"),
         );
         if let Some(listid) = listid {
@@ -1649,12 +1709,12 @@ impl AppShell {
                     .h(px(32.0))
                     .px_2p5()
                     .gap(px(8.0))
-                    .rounded(px(8.0))
+                    .rounded(px(RADIUS_SM))
                     .flex()
                     .items_center()
-                    .text_xs()
-                    .text_color(TEXT_PRIMARY)
-                    .hover(|s| s.bg(ERROR_BG).text_color(ERROR))
+                    .text_size(px(12.0))
+                    .text_color(t.text_primary)
+                    .hover(move |s| s.bg(t.danger_bg).text_color(t.danger))
                     .on_click(cx.listener(move |shell, _event, _window, cx| {
                         shell.close_row_menu(cx);
                         if fileid != 0 {
@@ -1666,7 +1726,7 @@ impl AppShell {
                             backend.send(Msg::Toast("这首歌缺少可移除的内部 ID".to_owned()));
                         }
                     }))
-                    .child(Icon::new(IconName::Trash).size(px(13.0)).text_color(ERROR))
+                    .child(Icon::new(IconName::Trash).size(px(13.0)).text_color(t.danger))
                     .child("从歌单移除"),
             );
         }
@@ -1688,10 +1748,10 @@ impl AppShell {
                         .top(px(top))
                         .w(px(width))
                         .p_1p5()
-                        .rounded(px(12.0))
-                        .bg(GLASS_MODAL_BG)
+                        .rounded(px(RADIUS_MD))
+                        .bg(t.modal_bg)
                         .border_1()
-                        .border_color(GLASS_BORDER_STRONG)
+                        .border_color(t.border)
                         .shadow_xl()
                         .on_mouse_down(MouseButton::Left, |_event, _window, cx| cx.stop_propagation())
                         .child(items),
@@ -1701,6 +1761,7 @@ impl AppShell {
     }
 
     fn add_to_overlay(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let t = cx.lyra();
         let songs = self.add_to.as_ref()?;
         let views = self.views.as_ref()?;
         let playlists = views.playlists.read(cx).playlists.clone();
@@ -1737,11 +1798,11 @@ impl AppShell {
                     .w_full()
                     .px_2p5()
                     .py_2()
-                    .rounded(px(10.0))
+                    .rounded(px(RADIUS_MD))
                     .gap(px(10.0))
                     .items_center()
                     .cursor_pointer()
-                    .hover(|s| s.bg(GLASS_BG_HOVER))
+                    .hover(move |s| s.bg(t.surface_hover))
                     .on_click(move |_event, _window, cx| {
                         shell_for_click
                             .update(cx, |shell, cx| {
@@ -1765,39 +1826,38 @@ impl AppShell {
                             .w(px(32.0))
                             .h(px(32.0))
                             .flex_shrink_0()
-                            .rounded(px(8.0))
-                            .bg(APPLE_RED_BG)
-                            .border_1()
-                            .border_color(APPLE_RED_BORDER)
+                            .rounded(px(RADIUS_MD))
+                            .bg(t.heart_bg)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(Icon::new(IconName::Heart).size(px(14.0)).text_color(APPLE_RED))
+                            .child(Icon::new(IconName::Heart).size(px(14.0)).text_color(t.heart))
                             .into_any_element()
                     } else {
-                        cover_box(&name, 32.0)
+                        cover_box_themed(&name, 32.0, t)
                     })
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .text_xs()
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(TEXT_ON_SURFACE)
+                            .text_color(t.text_primary)
                             .truncate()
                             .child(name),
                     )
-                    .child(div().text_size(px(10.5)).text_color(TEXT_FAINT).child(count)),
+                    .child(div().text_size(px(11.0)).text_color(t.text_faint).child(count)),
             );
         }
         if playlists.is_empty() {
-            list = list.child(notice_with_icon(
+            list = list.child(notice_with_icon_themed(
                 IconName::ListMusic,
                 "歌单列表还没加载完成，请稍后再试",
+                t,
             ));
         }
 
-        let card = glass_modal()
+        let card = glass_modal_themed(t)
             .id("add_to_card")
             .occlude()
             .flex()
@@ -1817,12 +1877,12 @@ impl AppShell {
                             .gap(px(2.0))
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(15.0))
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(TEXT_PRIMARY)
+                                    .text_color(t.text_primary)
                                     .child("添加到歌单"),
                             )
-                            .child(div().text_xs().text_color(TEXT_MUTED).child(summary)),
+                            .child(div().text_size(px(12.0)).text_color(t.text_muted).child(summary)),
                     )
                     .child({
                         let shell = shell.clone();
@@ -1850,7 +1910,7 @@ impl AppShell {
                 .inset_0()
                 .occlude()
                 .on_scroll_wheel(|_event, _window, cx| cx.stop_propagation())
-                .bg(black_alpha(0.24))
+                .bg(t.backdrop)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1871,27 +1931,26 @@ impl AppShell {
         if !self.show_queue {
             return None;
         }
+        let t = cx.lyra();
 
-        let (queue, rows, current_idx, is_playing, mode, qualities) = {
+        let (queue_len, current_idx, is_playing, mode) = {
             let model = self.player.read(cx);
             (
-                model.queue.clone(),
-                model.rows.clone(),
+                model.queue.len(),
                 model.index,
                 model.snapshot.state == lyra_audio::State::Playing,
                 model.mode,
-                model.qualities.clone(),
             )
         };
 
-        let mut panel = glass_modal()
+        let mut panel = glass_modal_themed(t)
             .id("queue_drawer_inner")
             .occlude()
-            .w(px(340.0))
+            .w(px(348.0))
             .h_full()
-            .rounded(px(14.0))
-            .p_3p5()
-            .gap(px(10.0))
+            .rounded(px(RADIUS_LG))
+            .p_4()
+            .gap(px(12.0))
             .flex()
             .flex_col()
             .on_scroll_wheel(|_event, _window, cx| cx.stop_propagation())
@@ -1899,159 +1958,238 @@ impl AppShell {
 
         let header = h_flex()
             .w_full()
-            .pb_2p5()
+            .pb_3()
             .border_b_1()
-            .border_color(GLASS_BORDER_SUBTLE)
+            .border_color(t.border_subtle)
             .items_center()
             .justify_between()
             .child(
                 h_flex()
                     .gap(px(8.0))
                     .items_center()
-                    .child(Icon::new(IconName::ListMusic).size(px(18.0)).text_color(TEXT_PRIMARY))
+                    .child(Icon::new(IconName::ListMusic).size(px(16.0)).text_color(t.text_primary))
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::BOLD)
-                            .text_color(TEXT_PRIMARY)
+                            .text_color(t.text_primary)
                             .child("播放队列"),
                     )
-                    .child(badge(format!("{} 首", queue.len()), GLASS_ACTIVE_BG, TEXT_ON_SURFACE)),
+                    .when(queue_len > 0, |this| {
+                        this.child(badge(format!("{queue_len} 首"), t.surface_subtle, t.text_secondary))
+                    }),
             )
             .child(
                 h_flex()
                     .gap(px(6.0))
                     .items_center()
-                    .child(badge(
-                        if self.is_personal_fm_active {
-                            "红心电台 · 顺序"
-                        } else {
-                            mode_label(mode)
-                        },
-                        GLASS_BG,
-                        TEXT_MUTED,
-                    ))
+                    .when(queue_len > 0, |this| {
+                        this.child(badge(
+                            if self.is_personal_fm_active {
+                                "红心电台 · 顺序"
+                            } else {
+                                mode_label(mode)
+                            },
+                            t.surface_subtle,
+                            t.text_muted,
+                        ))
+                    })
                     .child(
                         Button::new("close_queue")
                             .ghost()
                             .small()
                             .icon(IconName::X)
-                            .tooltip("收起队列")
+                            .tooltip("收起队列 (Esc)")
                             .on_click(cx.listener(|shell, _event, _window, cx| shell.toggle_queue(cx))),
                     ),
             );
 
         panel = panel.child(header);
 
-        if queue.is_empty() {
-            panel = panel.child(notice_with_icon(IconName::ListMusic, "队列暂无歌曲"));
-        } else {
-            let mut list = v_flex()
-                .id("queue_tracks_scroll")
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scrollbar()
-                .gap(px(3.0));
-            let shell = cx.entity().downgrade();
-            let no_cover = SharedUri::default();
-            for idx in 0..queue.len() {
-                let is_current = idx == current_idx;
-                let shell = shell.clone();
-                let row = rows.get(idx);
-                let quality = queue
-                    .get(idx)
-                    .and_then(|song| qualities.get(&song.hash).copied())
-                    .unwrap_or_default();
-
-                list =
-                    list.child(
-                        h_flex()
-                            .id(("q_track", idx))
-                            .role(Role::Button)
-                            .w_full()
-                            .px_2p5()
-                            .py_2()
-                            .rounded(px(10.0))
-                            .gap(px(8.0))
+        if queue_len == 0 {
+            let shell_go = cx.entity().downgrade();
+            panel = panel.child(
+                v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(14.0))
+                    .child(
+                        div()
+                            .size(px(52.0))
+                            .rounded_full()
+                            .bg(t.surface_subtle)
+                            .flex()
                             .items_center()
-                            .cursor_pointer()
-                            .when(is_current, |this| {
-                                this.bg(GLASS_ACTIVE_BG).border_1().border_color(GLASS_ACTIVE_BORDER)
-                            })
-                            .when(!is_current, |this| this.hover(|s| s.bg(GLASS_BG_SUBTLE)))
-                            .on_click(move |_event, _window, cx| {
-                                shell.update(cx, |shell, cx| shell.play_current_index(idx, cx)).ok();
-                            })
+                            .justify_center()
+                            .child(Icon::new(IconName::ListMusic).size(px(22.0)).text_color(t.text_faint)),
+                    )
+                    .child(
+                        v_flex()
+                            .items_center()
+                            .gap(px(4.0))
                             .child(
                                 div()
-                                    .w(px(20.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(is_current, |this| {
-                                        if is_playing {
-                                            this.child(crate::motion::pulsating_icon(
-                                                Icon::new(IconName::AudioLines).size(px(14.0)).text_color(PRIMARY),
-                                                ("q_track_wave", idx),
-                                            ))
-                                        } else {
-                                            this.child(Icon::new(IconName::Music).size(px(14.0)).text_color(ACCENT_INK))
-                                        }
-                                    })
-                                    .when(!is_current, |this| {
-                                        this.child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(TEXT_FAINT)
-                                                .child(crate::format::index_label(idx)),
-                                        )
-                                    }),
-                            )
-                            .child(song_cover(
-                                row.map_or(&no_cover, |r| &r.cover),
-                                row.map_or("", |r| r.title.as_ref()),
-                                30.0,
-                            ))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .gap(px(1.0))
-                                    .child(
-                                        h_flex()
-                                            .gap(px(5.0))
-                                            .items_center()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w(px(0.0))
-                                                    .text_xs()
-                                                    .font_weight(if is_current {
-                                                        FontWeight::BOLD
-                                                    } else {
-                                                        FontWeight::MEDIUM
-                                                    })
-                                                    .text_color(if is_current { TEXT_PRIMARY } else { TEXT_ON_SURFACE })
-                                                    .truncate()
-                                                    .child(row.map_or_else(
-                                                        || SharedString::new_static(""),
-                                                        |row| row.title.clone(),
-                                                    )),
-                                            )
-                                            .child(quality_badge(quality)),
-                                    )
-                                    .child(div().text_xs().text_color(TEXT_MUTED).truncate().child(
-                                        row.map_or_else(|| SharedString::new_static(""), |row| row.singer.clone()),
-                                    )),
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(t.text_primary)
+                                    .child("队列暂无歌曲"),
                             )
                             .child(
-                                div().text_xs().text_color(TEXT_FAINT).child(
-                                    row.map_or_else(|| SharedString::new_static(""), |row| row.duration.clone()),
-                                ),
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(t.text_muted)
+                                    .child("从发现页或歌单点击曲目即可开始播放"),
                             ),
-                    );
-            }
-            panel = panel.child(list);
+                    )
+                    .child(
+                        action_button(
+                            "queue_empty_discover",
+                            ActionVariant::Secondary,
+                            Some(IconName::Compass),
+                            "去发现音乐",
+                            false,
+                            t,
+                        )
+                        .on_click(move |_event, _window, cx| {
+                            shell_go
+                                .update(cx, |shell, cx| {
+                                    shell.show_queue = false;
+                                    if shell.logged_in {
+                                        shell.set_nav(Nav::Daily, cx);
+                                    } else {
+                                        shell.set_nav(Nav::Search, cx);
+                                    }
+                                })
+                                .ok();
+                        }),
+                    ),
+            );
+        } else {
+            let this = cx.entity();
+            let sizes = row_sizes(queue_len);
+            let list = v_virtual_list(
+                this,
+                ElementId::Name(SharedString::new_static("queue-tracks-virtual")),
+                sizes,
+                move |shell, range, _window, cx| {
+                    let t = cx.lyra();
+                    let (queue, rows, qualities) = {
+                        let model = shell.player.read(cx);
+                        (model.queue.clone(), model.rows.clone(), model.qualities.clone())
+                    };
+                    let shell_weak = cx.entity().downgrade();
+                    let no_cover = SharedUri::default();
+                    range
+                        .map(|idx| {
+                            let is_current = idx == current_idx;
+                            let shell_click = shell_weak.clone();
+                            let row = rows.get(idx);
+                            let quality = queue
+                                .get(idx)
+                                .and_then(|song| qualities.get(&song.hash).copied())
+                                .unwrap_or_default();
+
+                            h_flex()
+                                .id(("q_track", idx))
+                                .role(Role::Button)
+                                .w_full()
+                                .h(px(crate::theme::ROW_HEIGHT))
+                                .px_2p5()
+                                .rounded(px(RADIUS_MD))
+                                .gap(px(8.0))
+                                .items_center()
+                                .cursor_pointer()
+                                .when(is_current, |this| this.bg(t.accent_soft))
+                                .when(!is_current, |this| this.hover(move |s| s.bg(t.surface_subtle)))
+                                .on_click(move |_event, _window, cx| {
+                                    shell_click
+                                        .update(cx, |shell, cx| shell.play_current_index(idx, cx))
+                                        .ok();
+                                })
+                                .child(
+                                    div()
+                                        .w(px(22.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(is_current, |this| {
+                                            if is_playing {
+                                                this.child(crate::motion::pulsating_icon(
+                                                    Icon::new(IconName::AudioLines).size(px(14.0)).text_color(t.accent),
+                                                    ("q_track_wave", idx),
+                                                ))
+                                            } else {
+                                                this.child(
+                                                    Icon::new(IconName::Music).size(px(14.0)).text_color(t.accent),
+                                                )
+                                            }
+                                        })
+                                        .when(!is_current, |this| {
+                                            this.child(
+                                                div()
+                                                    .text_size(px(11.5))
+                                                    .text_color(t.text_faint)
+                                                    .child(crate::format::index_label(idx + 1)),
+                                            )
+                                        }),
+                                )
+                                .child(song_cover_themed(
+                                    row.map_or(&no_cover, |r| &r.cover),
+                                    row.map_or("", |r| r.title.as_ref()),
+                                    32.0,
+                                    t,
+                                ))
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .gap(px(2.0))
+                                        .child(
+                                            h_flex()
+                                                .gap(px(5.0))
+                                                .items_center()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w(px(0.0))
+                                                        .text_size(px(12.5))
+                                                        .font_weight(if is_current {
+                                                            FontWeight::SEMIBOLD
+                                                        } else {
+                                                            FontWeight::MEDIUM
+                                                        })
+                                                        .text_color(if is_current { t.accent } else { t.text_primary })
+                                                        .truncate()
+                                                        .child(row.map_or_else(
+                                                            || SharedString::new_static(""),
+                                                            |row| row.title.clone(),
+                                                        )),
+                                                )
+                                                .child(quality_badge_themed(quality, t)),
+                                        )
+                                        .child(div().text_size(px(11.5)).text_color(t.text_muted).truncate().child(
+                                            row.map_or_else(|| SharedString::new_static(""), |row| row.singer.clone()),
+                                        )),
+                                )
+                                .child(div().text_size(px(11.5)).text_color(t.text_faint).child(
+                                    row.map_or_else(|| SharedString::new_static(""), |row| row.duration.clone()),
+                                ))
+                                .into_any_element()
+                        })
+                        .collect::<Vec<_>>()
+                },
+            )
+            .track_scroll(&self.queue_scroll_handle);
+
+            panel = panel.child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .vertical_scrollbar(&self.queue_scroll_handle)
+                    .child(list),
+            );
         }
 
         Some(
@@ -2061,7 +2199,7 @@ impl AppShell {
                 .inset_0()
                 .occlude()
                 .on_scroll_wheel(|_event, _window, cx| cx.stop_propagation())
-                .bg(black_alpha(0.16))
+                .bg(t.backdrop)
                 .flex()
                 .justify_end()
                 .p(px(10.0))
@@ -2074,10 +2212,11 @@ impl AppShell {
         )
     }
 
-    fn login_modal(&self) -> Option<AnyElement> {
+    fn login_modal(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.login_modal_open() {
             return None;
         }
+        let t = cx.lyra();
         let views = self.views.as_ref()?;
         Some(
             div()
@@ -2089,18 +2228,34 @@ impl AppShell {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(black_alpha(0.28))
+                .bg(t.backdrop)
                 .on_mouse_down(MouseButton::Left, |_event, _window, cx| cx.stop_propagation())
                 .child(views.login.clone())
                 .into_any_element(),
         )
     }
+
+    fn handle_close_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.row_menu.is_some() {
+            self.close_row_menu(cx);
+        } else if self.add_to.is_some() {
+            self.add_to = None;
+            cx.notify();
+        } else if self.show_queue {
+            self.toggle_queue(cx);
+        } else if self.login_modal_open() {
+            self.close_login(cx);
+        } else if self.nav == Nav::Lyrics {
+            self.close_lyrics(cx);
+        }
+    }
 }
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.lyra();
         let Some(views) = self.views.as_ref() else {
-            return notice("初始化中…");
+            return notice_themed("初始化中…", t);
         };
         if self.nav == Nav::Lyrics && !self.closing_lyrics {
             let lyrics_stage = crate::motion::lyrics_open_entrance(
@@ -2110,9 +2265,12 @@ impl Render for AppShell {
             return v_flex()
                 .relative()
                 .size_full()
-                .bg(SURFACE)
-                .text_color(TEXT_PRIMARY)
+                .bg(t.canvas)
+                .text_color(t.text_primary)
                 .overflow_hidden()
+                .on_action(cx.listener(|this, _: &crate::CloseOverlay, _window, cx| {
+                    this.handle_close_overlay(cx);
+                }))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                     if event.keystroke.key == "space" {
                         this.toggle_play(cx);
@@ -2169,11 +2327,25 @@ impl Render for AppShell {
         v_flex()
             .relative()
             .size_full()
-            .bg(SURFACE)
-            .text_color(TEXT_PRIMARY)
+            .bg(t.canvas)
+            .text_color(t.text_primary)
             .overflow_hidden()
+            .on_action(cx.listener(|this, _: &crate::FocusSearch, window, cx| {
+                if let Some(search) = this.top_search.as_ref() {
+                    search.update(cx, |input, cx| input.focus(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &crate::CloseOverlay, _window, cx| {
+                this.handle_close_overlay(cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::NavBack, _window, cx| {
+                this.go_back(cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::NavForward, _window, cx| {
+                this.go_forward(cx);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                if !this.top_search_focused && event.keystroke.key == "space" {
+                if !this.top_search_focused && !this.login_modal_open() && event.keystroke.key == "space" {
                     this.toggle_play(cx);
                 }
             }))
@@ -2194,13 +2366,12 @@ impl Render for AppShell {
                             .child(self.top_header(window, cx))
                             .child(
                                 div().flex_1().min_h(px(0.0)).pr(px(10.0)).pb(px(10.0)).child(
-                                    main_card()
-                                        .size_full()
-                                        .overflow_hidden()
-                                        .child(crate::motion::page_entrance(
+                                    main_card_themed(t).size_full().overflow_hidden().child(
+                                        crate::motion::page_entrance(
                                             div().relative().size_full().child(body),
                                             ("main_route_page", self.nav_seq),
-                                        )),
+                                        ),
+                                    ),
                                 ),
                             ),
                     )
@@ -2211,7 +2382,7 @@ impl Render for AppShell {
             .child(views.player_bar.clone())
             .children(self.toast_element(cx))
             .children(self.row_menu_overlay(window, cx))
-            .children(self.login_modal())
+            .children(self.login_modal(cx))
             .into_any_element()
     }
 }

@@ -324,9 +324,7 @@ fn ogg_of(quality: Quality, resource: &Value) -> (String, u64) {
     };
     let hash_key = format!("{prefix}hash");
     let size_key = format!("{prefix}filesize");
-    let hash = codec::pick_path(resource, &["trans_param", hash_key.as_str()])
-        .map(codec::as_str)
-        .unwrap_or_default();
+    let hash = codec::pick_path(resource, &["trans_param", hash_key.as_str()]).map_or_default(codec::as_str);
     let size = codec::pick_i64_paths(resource, &[&["trans_param", size_key.as_str()]]).max(0);
     (hash, u64::try_from(size).unwrap_or(0))
 }

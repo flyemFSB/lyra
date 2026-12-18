@@ -8,5 +8,5 @@ pub mod service;
 
 pub use error::{Error, Result};
 pub use fetcher::BlobFetcher;
-pub use lyra_store::PlayMode;
+pub use lyra_store::{PlayMode, ThemePreference};
 pub use service::{Kugou, Playback, is_mobile};

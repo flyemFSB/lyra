@@ -27,6 +27,15 @@ pub enum PlayMode {
     Shuffle,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreference {
+    #[default]
+    Light,
+    Dark,
+    System,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_volume")]
@@ -41,6 +50,8 @@ pub struct Settings {
     pub play_mode: PlayMode,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default)]
+    pub theme: ThemePreference,
 }
 
 fn default_volume() -> f32 {
@@ -64,6 +75,7 @@ impl Default for Settings {
             max_cache_bytes: DEFAULT_MAX_CACHE_BYTES,
             play_mode: PlayMode::default(),
             muted: false,
+            theme: ThemePreference::default(),
         }
     }
 }

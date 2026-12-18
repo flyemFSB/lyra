@@ -89,8 +89,8 @@ impl Resampler {
 
         out.reserve(out_len * self.channels);
         for frame in 0..out_len {
-            for ch in 0..self.channels {
-                out.push(self.out_buf[ch][frame]);
+            for ch_buf in &self.out_buf[..self.channels] {
+                out.push(ch_buf[frame]);
             }
         }
         Ok(())
