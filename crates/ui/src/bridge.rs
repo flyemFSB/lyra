@@ -13,7 +13,7 @@ pub(crate) enum Nav {
 }
 
 pub(crate) enum Msg {
-    AuthCode(Result<u64, String>),
+    AuthCode(Result<(), String>),
     Login(Result<(), String>),
     Playlists(Result<Vec<Playlist>, String>),
     Tracks(u64, Result<Vec<Song>, String>),

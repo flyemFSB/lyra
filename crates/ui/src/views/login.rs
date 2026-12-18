@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
@@ -15,8 +13,6 @@ use crate::theme::{
     friendly_error_message, glass_modal, hex_rgb,
 };
 
-const RESEND_SECONDS: u32 = 60;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StatusKind {
     Info,
@@ -31,11 +27,9 @@ pub(crate) struct LoginView {
     code: Entity<InputState>,
     mobile_focused: bool,
     code_focused: bool,
-    remaining: u32,
     sending: bool,
     logging_in: bool,
     status: Option<(StatusKind, SharedString)>,
-    countdown: Task<()>,
     _subs: Vec<Subscription>,
 }
 
@@ -81,11 +75,9 @@ impl LoginView {
             code,
             mobile_focused: false,
             code_focused: false,
-            remaining: 0,
             sending: false,
             logging_in: false,
             status: None,
-            countdown: Task::ready(()),
             _subs: vec![mobile_sub, code_sub],
         }
     }
@@ -103,7 +95,7 @@ impl LoginView {
     }
 
     fn send_code(&mut self, cx: &mut Context<Self>) {
-        if self.sending || self.remaining > 0 || self.logging_in {
+        if self.sending || self.logging_in {
             return;
         }
         let mobile = self.mobile.read(cx).value().to_string();
@@ -145,16 +137,11 @@ impl LoginView {
         });
     }
 
-    pub(crate) fn on_auth_code(&mut self, result: Result<u64, String>, cx: &mut Context<Self>) {
+    pub(crate) fn on_auth_code(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
         self.sending = false;
         match result {
-            Ok(count) => {
-                self.set_status(
-                    StatusKind::Success,
-                    format!("验证码已发送，今日还可获取 {count} 次"),
-                    cx,
-                );
-                self.begin_countdown(cx);
+            Ok(()) => {
+                self.set_status(StatusKind::Success, "验证码已发送", cx);
             }
             Err(error) => {
                 self.set_status(
@@ -183,31 +170,10 @@ impl LoginView {
     pub(crate) fn reset(&mut self, cx: &mut Context<Self>) {
         self.mobile_focused = false;
         self.code_focused = false;
-        self.remaining = 0;
         self.sending = false;
         self.logging_in = false;
         self.status = None;
-        self.countdown = Task::ready(());
         cx.notify();
-    }
-
-    fn begin_countdown(&mut self, cx: &mut Context<Self>) {
-        self.remaining = RESEND_SECONDS;
-        self.countdown = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let done = this
-                    .update(cx, |view, cx| {
-                        view.remaining = view.remaining.saturating_sub(1);
-                        cx.notify();
-                        view.remaining == 0
-                    })
-                    .unwrap_or(true);
-                if done {
-                    break;
-                }
-            }
-        });
     }
 
     fn field_style(focused: bool) -> Div {
@@ -252,12 +218,8 @@ impl LoginView {
 
 impl Render for LoginView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let can_send = !self.sending && !self.logging_in && self.remaining == 0;
-        let send_label = if self.remaining > 0 {
-            SharedString::from(format!("{}s 后重发", self.remaining))
-        } else {
-            SharedString::new_static("获取验证码")
-        };
+        let can_send = !self.sending && !self.logging_in;
+        let send_label = SharedString::new_static("获取验证码");
         let code_action_color = if can_send { TEXT_PRIMARY } else { TEXT_FAINT };
         let status = self.status_element();
         let shell = self.shell.clone();

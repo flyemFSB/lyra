@@ -22,7 +22,7 @@ pub const fn help() -> &'static str {
 用法: lyra <命令> [参数]
 
   login <手机号> <验证码>   短信登录并落盘（先不带验证码调用会下发验证码）
-  code <手机号>             只下发验证码，打印剩余可发次数
+  code <手机号>             只下发验证码
   whoami                    查看登录态与设备信息
   playlists                 列出全部歌单
   tracks <global_id> [页号] 列出歌单歌曲（默认第 1 页）
@@ -77,8 +77,8 @@ pub async fn run(args: &[String], runtime: tokio::runtime::Handle) -> Result<()>
     match command {
         "code" => {
             let mobile = required(rest, 0, "手机号")?;
-            let count = app.send_code(mobile).await?;
-            println!("验证码已下发，剩余可发次数 {count}");
+            app.send_code(mobile).await?;
+            println!("验证码已下发");
         }
         "login" => {
             let mobile = required(rest, 0, "手机号")?;
@@ -86,8 +86,8 @@ pub async fn run(args: &[String], runtime: tokio::runtime::Handle) -> Result<()>
                 let account = app.login(mobile, code).await?;
                 println!("登录成功 userid={} token={}", account.userid, mask(&account.token));
             } else {
-                let count = app.send_code(mobile).await?;
-                println!("已下发验证码（剩余 {count} 次）。带验证码重跑: lyra login <手机号> <验证码>");
+                app.send_code(mobile).await?;
+                println!("已下发验证码。带验证码重跑: lyra login <手机号> <验证码>");
             }
         }
         "whoami" => {

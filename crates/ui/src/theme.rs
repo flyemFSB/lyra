@@ -204,31 +204,38 @@ pub(crate) fn badge(text: impl Into<SharedString>, bg: impl Into<Hsla>, fg: impl
 
 pub(crate) fn quality_badge(label: &'static str) -> AnyElement {
     match label {
-        "Hi-Res" => div()
-            .px(px(5.0))
-            .py(px(1.0))
-            .rounded(px(4.0))
-            .bg(hex_rgb(0xfef3c7))
-            .border_1()
-            .border_color(hex_rgb(0xfde68a))
-            .text_color(hex_rgb(0x92400e))
-            .text_size(px(9.0))
-            .font_weight(FontWeight::BOLD)
-            .child(SharedString::new_static("Hi-Res"))
-            .into_any_element(),
-        "SQ" => div()
-            .px(px(4.5))
-            .py(px(0.5))
-            .rounded(px(4.0))
-            .bg(GLASS_BG)
-            .border_1()
-            .border_color(GLASS_BORDER_STRONG)
-            .text_color(TEXT_MUTED)
-            .text_size(px(9.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(SharedString::new_static("SQ"))
-            .into_any_element(),
+        "Hi-Res" => quality_tier_pill("Hi-Res", 0xfef3c7, 0x92400e, 0xfde68a),
+        "SQ" => quality_tier_pill("SQ", 0xdcfce7, 0x15803d, 0xa7f3d0),
         _ => div().into_any_element(),
+    }
+}
+
+pub(crate) fn quality_tier_pill(text: &'static str, bg: u32, fg: u32, border: u32) -> AnyElement {
+    div()
+        .h(px(17.0))
+        .min_w(px(34.0))
+        .px(px(5.0))
+        .rounded(px(5.0))
+        .bg(hex_rgb(bg))
+        .border_1()
+        .border_color(hex_rgb(border))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(hex_rgb(fg))
+        .text_size(px(9.0))
+        .font_weight(FontWeight::BOLD)
+        .child(SharedString::new_static(text))
+        .into_any_element()
+}
+
+pub(crate) fn quality_tier_badge(quality: &str) -> AnyElement {
+    match quality {
+        "128" => quality_tier_pill("标准", 0xf2f2f7, 0x6e6e73, 0xe5e5ea),
+        "320" => quality_tier_pill("HQ", 0xe8f3ff, 0x1677ff, 0xbfdbfe),
+        "flac" => quality_tier_pill("SQ", 0xdcfce7, 0x15803d, 0xa7f3d0),
+        "high" => quality_tier_pill("Hi-Res", 0xfef3c7, 0x92400e, 0xfde68a),
+        _ => quality_tier_pill("未知", 0xf2f2f7, 0x6e6e73, 0xe5e5ea),
     }
 }
 

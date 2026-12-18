@@ -225,14 +225,14 @@ impl Kugou {
         Ok(())
     }
 
-    pub async fn send_code(&self, mobile: &str) -> Result<u64> {
+    pub async fn send_code(&self, mobile: &str) -> Result<()> {
         let mobile = mobile.trim();
         if !is_mobile(mobile) {
             return Err(Error::Invalid("请输入 11 位手机号".to_owned()));
         }
         self.ensure_device_registered().await;
-        let value = session::send_mobile_code(&self.api, mobile).await?;
-        Ok(lyra_api::codec::find_u64(&value, &["count"]))
+        session::send_mobile_code(&self.api, mobile).await?;
+        Ok(())
     }
 
     async fn ensure_device_registered(&self) {

@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, Side, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use lyra_api::model::Song;
@@ -16,9 +17,8 @@ use crate::bridge::{Backend, Msg, Nav};
 use crate::format::{QUALITY_CHOICES, format_duration, progress_percent};
 use crate::shell::AppShell;
 use crate::theme::{
-    ACCENT_INK, APPLE_RED, ERROR, ERROR_BG, GLASS_ACTIVE_BG, GLASS_BG, GLASS_BG_HOVER, GLASS_BORDER,
-    GLASS_BORDER_STRONG, GLASS_MODAL_BG, ON_PRIMARY, PRIMARY, PRIMARY_HOVER, SURFACE, TEXT_FAINT, TEXT_MUTED,
-    TEXT_PRIMARY, badge, hex_rgb, quality_badge, song_cover,
+    ACCENT_INK, APPLE_RED, ERROR, ERROR_BG, GLASS_BG, GLASS_BG_HOVER, GLASS_BORDER, ON_PRIMARY, PRIMARY, PRIMARY_HOVER,
+    SURFACE, TEXT_FAINT, TEXT_MUTED, TEXT_PRIMARY, badge, hex_rgb, quality_badge, quality_tier_badge, song_cover,
 };
 use crate::views::tracks::{TrackRow, build_rows, build_rows_from};
 
@@ -395,7 +395,6 @@ pub(crate) struct PlayerBar {
     last_queue_len: usize,
     last_mode: PlayMode,
     last_unmuted_volume: f32,
-    quality_open: bool,
     pos_buf: String,
     vol_text: SharedString,
     shown_vol: u32,
@@ -519,7 +518,6 @@ impl PlayerBar {
             last_queue_len: 0,
             last_mode: PlayMode::ListLoop,
             last_unmuted_volume,
-            quality_open: false,
             pos_buf: String::new(),
             vol_text: SharedString::new_static("0%"),
             shown_vol: u32::MAX,
@@ -637,7 +635,6 @@ impl PlayerBar {
     }
 
     fn choose_quality(&mut self, quality: &str, cx: &mut Context<Self>) {
-        self.quality_open = false;
         let current = self.player.read(cx).quality.clone();
         if current != quality {
             let (rev, next_quality) = self.player.update(cx, |model, model_cx| {
@@ -1260,77 +1257,65 @@ impl Render for PlayerBar {
                                     .child(vol_text),
                             ),
                     )
-                    .child(
-                        div()
-                            .relative()
-                            .on_mouse_down_out(cx.listener(|this, _event, _window, cx| {
-                                if this.quality_open {
-                                    this.quality_open = false;
-                                    cx.notify();
-                                }
-                            }))
-                            .child(
-                                Button::new("quality_toggle")
-                                    .ghost()
-                                    .small()
-                                    .label(quality_short(&quality_pref))
-                                    .dropdown_caret(true)
-                                    .tooltip("选择音质")
-                                    .on_click(cx.listener(|this, _event, _window, cx| {
-                                        this.quality_open = !this.quality_open;
-                                        cx.notify();
-                                    })),
-                            )
-                            .when(self.quality_open, |this| {
-                                let mut menu = v_flex()
-                                    .id("quality_popup_menu")
-                                    .occlude()
-                                    .on_scroll_wheel(|_event, _window, cx| cx.stop_propagation())
-                                    .on_mouse_down(MouseButton::Left, |_event, _window, cx| cx.stop_propagation())
-                                    .absolute()
-                                    .bottom(px(38.0))
-                                    .right(px(0.0))
-                                    .w(px(136.0))
-                                    .p_1p5()
-                                    .gap(px(2.0))
-                                    .rounded(px(12.0))
-                                    .bg(GLASS_MODAL_BG)
-                                    .border_1()
-                                    .border_color(GLASS_BORDER_STRONG)
-                                    .shadow_xl();
-                                for (index, (id, label)) in QUALITY_CHOICES.iter().copied().enumerate() {
+                    .child({
+                        let player_bar = cx.entity().downgrade();
+                        Button::new("quality_toggle")
+                            .ghost()
+                            .small()
+                            .label(quality_short(&quality_pref))
+                            .dropdown_caret(true)
+                            .tooltip("选择音质")
+                            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _window, _cx| {
+                                let mut menu = menu.check_side(Side::Right).min_w(px(196.0));
+                                for (id, _label) in QUALITY_CHOICES.iter().copied() {
                                     let active = quality_pref == id;
-                                    menu = menu.child(
-                                        div()
-                                            .id(("quality_option", index))
-                                            .role(Role::Button)
-                                            .cursor_pointer()
-                                            .w_full()
-                                            .h(px(30.0))
-                                            .px_2p5()
-                                            .rounded(px(8.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .text_xs()
-                                            .when(active, |this| {
-                                                this.bg(GLASS_ACTIVE_BG)
-                                                    .text_color(TEXT_PRIMARY)
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                            })
-                                            .when(!active, |this| {
-                                                this.text_color(TEXT_PRIMARY).hover(|s| s.bg(GLASS_BG_HOVER))
-                                            })
-                                            .on_click(cx.listener(move |this, _event, _window, cx| {
-                                                this.choose_quality(id, cx);
-                                            }))
-                                            .child(label)
-                                            .when(active, |this| this.child(Icon::new(IconName::Check).size(px(12.0)))),
+                                    let player_bar = player_bar.clone();
+                                    let (title, desc) = match id {
+                                        "128" => ("标准音质", "128K"),
+                                        "320" => ("高品质", "320K"),
+                                        "flac" => ("无损音质", "FLAC"),
+                                        _ => ("高解析度", "Hi-Res"),
+                                    };
+                                    menu = menu.item(
+                                        PopupMenuItem::element(move |_window, _cx| {
+                                            h_flex()
+                                                .flex_1()
+                                                .items_center()
+                                                .gap(px(8.0))
+                                                .py(px(3.0))
+                                                .child(quality_tier_badge(id))
+                                                .child(
+                                                    h_flex()
+                                                        .flex_1()
+                                                        .items_center()
+                                                        .gap(px(6.0))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(12.0))
+                                                                .font_weight(FontWeight::SEMIBOLD)
+                                                                .text_color(TEXT_PRIMARY)
+                                                                .child(title),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(10.0))
+                                                                .text_color(TEXT_MUTED)
+                                                                .child(desc),
+                                                        ),
+                                                )
+                                                .into_any_element()
+                                        })
+                                        .checked(active)
+                                        .on_click(
+                                            move |_event, _window, cx| {
+                                                player_bar.update(cx, |this, cx| this.choose_quality(id, cx)).ok();
+                                            },
+                                        ),
                                     );
                                 }
-                                this.child(deferred(menu).with_priority(1))
-                            }),
-                    )
+                                menu
+                            })
+                    })
                     .child(
                         Button::new("queue_drawer_toggle")
                             .ghost()

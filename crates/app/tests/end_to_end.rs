@@ -281,7 +281,7 @@ async fn send_code_trims_pasted_whitespace_before_encrypting_the_number() {
     );
     let (app, _dir) = registered_app(mock.clone());
 
-    assert_eq!(app.send_code("  13800138000 ").await.unwrap(), 8);
+    app.send_code("  13800138000 ").await.unwrap();
     assert_body_mobile(&mock, "/v8/send_mobile_code");
 }
 
